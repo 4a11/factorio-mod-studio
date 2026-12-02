@@ -1,5 +1,110 @@
 [
   {
+    "tag": "v0.4.0",
+    "name": "v0.4.0",
+    "date": "2026-12-02T16:11:49Z",
+    "prerelease": false,
+    "url": "https://github.com/4a11/factorio-mod-studio/releases/tag/v0.4.0",
+    "body": "The Lua editor now offers Factorio API completion and event help in `control.lua`. Problems can apply undoable fixes,\nand recipe previews show icons from the installed game and resolved dependencies.\n\n### Added\n- Recipes in Prototypes show ingredient and result icons from the mod, the installed game and resolved dependencies.\n- Inline help in control.lua displays installed Factorio event descriptions and highlights the current script.on_event parameter.\n- Problems offers undoable edits for unambiguous asset path casing and missing keys in a mod’s default locale.\n- A conveyor animation while a mod opens in the studio, with a static illustration when reduced motion is enabled.\n- Ctrl+Space in control.lua suggests runtime globals and defines.events from the selected Factorio installation.\n\n### Fixed\n- Tab indentation integrates with the editor’s native Undo history.\n- The file editor protects external changes after a save conflict and preserves typing while a save or background reload is in progress.\n- Manage installations immediately displays cached releases or loading status when opened.\n- Dependency preparation selects versions satisfying all enabled mods, including transitive and optional constraints, and refuses unresolved profiles before changing files.\n- Existing dependency chips show default-profile status and selected versions; unresolved requirements appear in Problems (FMS050).\n- Packing rejects unsafe mod names even with `--force`, excludes linked files and directories, and clamps file dates to the ZIP timestamp range.\n- Creating a translation language refuses a linked locale directory, preventing writes outside the mod.\n\n### Changed\n- CI runs JavaScript tests on both Windows and Linux alongside the .NET tests.\n\n## Install\n\nDownload the archive for your system, unpack it anywhere, done: no .NET needed.\n\n- **Windows** (`win-x64.zip`): double-click `FactorioModStudio.exe` (or `fmstudio.exe`) and the studio opens in a window of its own, with a `mods` folder next to it as the workspace. Windows may warn about an unknown publisher: *More info → Run anyway*.\n- **Linux** (`linux-x64.tar.gz`): double-click `Factorio Mod Studio.desktop` in the unpacked folder where the file manager starts desktop entries (KDE, Xfce and others ask once to trust it); GNOME Files opens it as text instead, so there run `./FactorioModStudio` in a terminal in that folder. The window needs WebKitGTK 4.1 (Fedora `sudo dnf install webkit2gtk4.1`, Debian / Ubuntu `sudo apt install libwebkit2gtk-4.1-0`, Arch `sudo pacman -S webkit2gtk-4.1`); without it, it says so and offers the browser instead, as does `./fmstudio ui`.\n- **macOS** (`osx-arm64` for Apple Silicon, `osx-x64` for Intel): clear the download quarantine first (`xattr -dr com.apple.quarantine .` in the unpacked folder), then double-click `Factorio Mod Studio.app`, or run `./FactorioModStudio`; `./fmstudio ui` opens the studio in the browser.\n- The desktop window has been tried on Windows and on Linux (Fedora 45, KDE Plasma); reports from other Linux desktops and macOS are welcome.\n- **With the .NET 10 SDK**: `dotnet tool install -g FactorioModStudio.Cli` installs `fmstudio` from NuGet (the `.nupkg` here is the same package).\n\nPut the unpacked folder on your `PATH` to use `fmstudio validate`, `pack`, `smoke` and the rest from any mod folder.\n",
+    "assets": [
+      {
+        "name": "FactorioModStudio.Cli.0.4.0.nupkg",
+        "size": 812168,
+        "url": "https://github.com/4a11/factorio-mod-studio/releases/download/v0.4.0/FactorioModStudio.Cli.0.4.0.nupkg"
+      },
+      {
+        "name": "fmstudio-v0.4.0-linux-x64.tar.gz",
+        "size": 99471336,
+        "url": "https://github.com/4a11/factorio-mod-studio/releases/download/v0.4.0/fmstudio-v0.4.0-linux-x64.tar.gz"
+      },
+      {
+        "name": "fmstudio-v0.4.0-osx-arm64.tar.gz",
+        "size": 97490768,
+        "url": "https://github.com/4a11/factorio-mod-studio/releases/download/v0.4.0/fmstudio-v0.4.0-osx-arm64.tar.gz"
+      },
+      {
+        "name": "fmstudio-v0.4.0-osx-x64.tar.gz",
+        "size": 102371437,
+        "url": "https://github.com/4a11/factorio-mod-studio/releases/download/v0.4.0/fmstudio-v0.4.0-osx-x64.tar.gz"
+      },
+      {
+        "name": "fmstudio-v0.4.0-win-x64.zip",
+        "size": 102106349,
+        "url": "https://github.com/4a11/factorio-mod-studio/releases/download/v0.4.0/fmstudio-v0.4.0-win-x64.zip"
+      }
+    ]
+  },
+  {
+    "tag": "v0.3.4",
+    "name": "v0.3.4",
+    "date": "2026-11-12T22:34:51Z",
+    "prerelease": true,
+    "url": "https://github.com/4a11/factorio-mod-studio/releases/tag/v0.3.4",
+    "body": "A preview: the studio tried on Linux (Fedora 45, KDE Plasma on Wayland) for the first time, and the fixes from that. Checked on\nLinux: the command line (every template, all 20 building blocks, validate, pack, `factorio install`, smoke), every tab in the\ndesktop window and the browser, Validate and Smoke test from the Build tab, the letter-case check on a case-sensitive file\nsystem, and the update from a release archive (0.3.1 to 0.3.2: downloaded, swapped in at the next start, permissions kept).\nNot tried yet on Linux: *Run in Factorio* and *Quick try* with the full game.\n\n### Fixed\n- **Linux without WebKitGTK**: the window showed only \"NativeWebView is not supported on this platform/configuration.\" It now says that WebKitGTK 4.1 is missing, gives the install command for Fedora, Debian / Ubuntu, Arch and openSUSE, and offers *Open in the browser* (the studio is already running). The same text is printed in the terminal.\n- **Ctrl+C and `kill` ended only the studio's server**, not the window: the program kept running with a dead page and only `kill -9` stopped it. They now close the window like its close button does, which stops the server and any Factorio started from the Build tab.\n- The window and taskbar show the studio's icon instead of a generic placeholder; the browser tab shows it too.\n- Blocks: with the headless server (the usual Factorio on Linux), the Icons box showed a broken picture. The headless server has no graphics to recolour, so the box now shows the placeholder, as without a game.\n- `fmstudio factorio available`: \"(1 release)\", not \"(1 releases)\".\n- `fmstudio factorio install` says where it puts Factorio: the studio's per-user data folder, not the program's folder.\n- Tests: the test run uses an empty studio data folder of its own. On a machine where Factorio was installed with the studio, about 20 tests found that Factorio instead of their fake one and failed, and tests could write into the real folder.\n\n## Install\n\nDownload the archive for your system, unpack it anywhere, done: no .NET needed.\n\n- **Windows** (`win-x64.zip`): double-click `FactorioModStudio.exe` (or `fmstudio.exe`) and the studio opens in a window of its own, with a `mods` folder next to it as the workspace. Windows may warn about an unknown publisher: *More info → Run anyway*.\n- **Linux** (`linux-x64.tar.gz`): double-click `Factorio Mod Studio.desktop` in the unpacked folder where the file manager starts desktop entries (KDE, Xfce and others ask once to trust it); GNOME Files opens it as text instead, so there run `./FactorioModStudio` in a terminal in that folder. The window needs WebKitGTK 4.1 (Fedora `sudo dnf install webkit2gtk4.1`, Debian / Ubuntu `sudo apt install libwebkit2gtk-4.1-0`, Arch `sudo pacman -S webkit2gtk-4.1`); without it, it says so and offers the browser instead, as does `./fmstudio ui`.\n- **macOS** (`osx-arm64` for Apple Silicon, `osx-x64` for Intel): clear the download quarantine first (`xattr -dr com.apple.quarantine .` in the unpacked folder), then double-click `Factorio Mod Studio.app`, or run `./FactorioModStudio`; `./fmstudio ui` opens the studio in the browser.\n- The desktop window has been tried on Windows and on Linux (Fedora 45, KDE Plasma); reports from other Linux desktops and macOS are welcome.\n- **With the .NET 10 SDK**: `dotnet tool install -g FactorioModStudio.Cli` installs `fmstudio` from NuGet (the `.nupkg` here is the same package).\n\nPut the unpacked folder on your `PATH` to use `fmstudio validate`, `pack`, `smoke` and the rest from any mod folder.\n",
+    "assets": [
+      {
+        "name": "FactorioModStudio.Cli.0.3.4.nupkg",
+        "size": 789805,
+        "url": "https://github.com/4a11/factorio-mod-studio/releases/download/v0.3.4/FactorioModStudio.Cli.0.3.4.nupkg"
+      },
+      {
+        "name": "fmstudio-v0.3.4-linux-x64.tar.gz",
+        "size": 99431338,
+        "url": "https://github.com/4a11/factorio-mod-studio/releases/download/v0.3.4/fmstudio-v0.3.4-linux-x64.tar.gz"
+      },
+      {
+        "name": "fmstudio-v0.3.4-osx-arm64.tar.gz",
+        "size": 97450602,
+        "url": "https://github.com/4a11/factorio-mod-studio/releases/download/v0.3.4/fmstudio-v0.3.4-osx-arm64.tar.gz"
+      },
+      {
+        "name": "fmstudio-v0.3.4-osx-x64.tar.gz",
+        "size": 102333920,
+        "url": "https://github.com/4a11/factorio-mod-studio/releases/download/v0.3.4/fmstudio-v0.3.4-osx-x64.tar.gz"
+      },
+      {
+        "name": "fmstudio-v0.3.4-win-x64.zip",
+        "size": 102068618,
+        "url": "https://github.com/4a11/factorio-mod-studio/releases/download/v0.3.4/fmstudio-v0.3.4-win-x64.zip"
+      }
+    ]
+  },
+  {
+    "tag": "v0.3.2",
+    "name": "v0.3.2",
+    "date": "2026-11-12T19:30:05Z",
+    "prerelease": true,
+    "url": "https://github.com/4a11/factorio-mod-studio/releases/tag/v0.3.2",
+    "body": "A preview: smoke tests that leave your own Factorio alone, and the fixes from making a mod from scratch in the studio (New\nmod, Blocks next to an open file, translations, release readiness). The first update that 0.3.1 installs and restarts into\nby itself.\n\n### Changed\n- **Smoke tests leave the player's Factorio alone**: they run with a config of the studio's own, so the game writes its log, lock and temporary files into the profile (`.fmstudio/profiles/<profile>/smoke-data`), not into the player's Factorio folder. The player's `factorio-current.log` is no longer overwritten, and a smoke test works while the game is open. A `--config` among the profile's own `args` still wins. *Run* and *Quick try* keep using the player's settings.\n- *New mod* picks the installed game's version (2.1 with Factorio 2.1.24 installed) instead of always 2.0.\n- Release readiness has a sixth check: the author is not empty and no longer the \"Your Name\" a new mod starts with, with a button that opens info.json.\n- *New language...* suggests Factorio's own language codes with their names (es-ES, not es), leaving out the ones the mod has.\n\n### Fixed\n- Blocks: with a file open beside the tab the editor was squeezed to one word per line; in a narrow column the list now sits above the editor and the properties table scrolls by itself.\n- Blocks: after a value is saved, the \"In the game\" column showed the old value without a hint; it is shown faded with \"the mod's files changed since this was loaded\" and *Load again*.\n- Localization: each translation field is named with its section for screen readers (`mod-name.x`, not just `x`, which `mod-description.x` has too).\n\n## Install\n\nDownload the archive for your system, unpack it anywhere, done: no .NET needed.\n\n- **Windows** (`win-x64.zip`): double-click `FactorioModStudio.exe` (or `fmstudio.exe`) and the studio opens in a window of its own, with a `mods` folder next to it as the workspace. Windows may warn about an unknown publisher: *More info → Run anyway*.\n- **Linux** (`linux-x64.tar.gz`): double-click `Factorio Mod Studio.desktop` in the unpacked folder where the file manager starts desktop entries (KDE, Xfce and others ask once to trust it); GNOME Files opens it as text instead, so there run `./FactorioModStudio` in a terminal in that folder. The window needs the WebKitGTK package (`webkit2gtk-4.1`); without it, it offers the browser instead, as does `./fmstudio ui`.\n- **macOS** (`osx-arm64` for Apple Silicon, `osx-x64` for Intel): clear the download quarantine first (`xattr -dr com.apple.quarantine .` in the unpacked folder), then double-click `Factorio Mod Studio.app`, or run `./FactorioModStudio`; `./fmstudio ui` opens the studio in the browser.\n- The desktop window is new and has been tried on Windows; reports from Linux and macOS are welcome.\n- **With the .NET 10 SDK**: `dotnet tool install -g FactorioModStudio.Cli` installs `fmstudio` from NuGet (the `.nupkg` here is the same package).\n\nPut the unpacked folder on your `PATH` to use `fmstudio validate`, `pack`, `smoke` and the rest from any mod folder.\n",
+    "assets": [
+      {
+        "name": "FactorioModStudio.Cli.0.3.2.nupkg",
+        "size": 789556,
+        "url": "https://github.com/4a11/factorio-mod-studio/releases/download/v0.3.2/FactorioModStudio.Cli.0.3.2.nupkg"
+      },
+      {
+        "name": "fmstudio-v0.3.2-linux-x64.tar.gz",
+        "size": 99426924,
+        "url": "https://github.com/4a11/factorio-mod-studio/releases/download/v0.3.2/fmstudio-v0.3.2-linux-x64.tar.gz"
+      },
+      {
+        "name": "fmstudio-v0.3.2-osx-arm64.tar.gz",
+        "size": 97444364,
+        "url": "https://github.com/4a11/factorio-mod-studio/releases/download/v0.3.2/fmstudio-v0.3.2-osx-arm64.tar.gz"
+      },
+      {
+        "name": "fmstudio-v0.3.2-osx-x64.tar.gz",
+        "size": 102327565,
+        "url": "https://github.com/4a11/factorio-mod-studio/releases/download/v0.3.2/fmstudio-v0.3.2-osx-x64.tar.gz"
+      },
+      {
+        "name": "fmstudio-v0.3.2-win-x64.zip",
+        "size": 102063475,
+        "url": "https://github.com/4a11/factorio-mod-studio/releases/download/v0.3.2/fmstudio-v0.3.2-win-x64.zip"
+      }
+    ]
+  },
+  {
     "tag": "v0.3.1",
     "name": "v0.3.1",
     "date": "2026-11-11T20:09:13Z",
