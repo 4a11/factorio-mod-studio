@@ -6,7 +6,7 @@
 przetłumacz go, spakuj czyste wydanie i uruchom z odizolowanym zestawem modów: we własnym oknie aplikacji, z wiersza poleceń albo w przeglądarce.
 Wszystko działa na Twoim komputerze, obok Twojego ulubionego edytora kodu.
 
-> **Wczesna wersja (0.3).** Logika jest pokryta testami; `smoke` sprawdzono z Factorio 1.1, 2.0 i 2.1 na Linuksie (CI), a `run` z 2.1 na Windows.
+> **Wczesna wersja ([0.4.0](https://github.com/4a11/factorio-mod-studio/releases/tag/v0.4.0)).** Logika jest pokryta testami; `smoke` sprawdzono z Factorio 1.1, 2.0 i 2.1 na Linuksie (CI), a `run` z 2.1 na Windows.
 > macOS nie został jeszcze sprawdzony. Opinie i zgłoszenia błędów są bardzo mile widziane.
 > Aplikacja okienkowa działa na Windows i Linuksie (sprawdzona na Fedorze 45 z KDE Plasma); dla macOS jest zbudowana, ale jeszcze niesprawdzona.
 > Nieoficjalny projekt społeczności, niezwiązany z Wube Software. „Factorio” jest znakiem towarowym Wube Software Ltd.
@@ -50,7 +50,7 @@ Gdzie projekt jest teraz i co dalej. Wersje to cele, a nie terminy; kolejność 
 - [x] instalacja jednym poleceniem: narzędzie opublikowane w NuGet (`dotnet tool install -g FactorioModStudio.Cli`), bez klonowania; *opublikowano: 0.2.0*
 - [x] wersje Factorio instalowane przez studio: `fmstudio factorio install 2.0` pobiera darmowy serwer bez interfejsu (Linux, WSL, CI), gdzie znajdzie go `smoke`, także z zakładki Budowanie; *prawdziwe pobieranie 1.1, 2.0 i 2.1 sprawdzone testami dymnymi w CI*
 
-**0.3: teraz, widzieć i edytować zawartość**
+**0.3: widzieć i edytować zawartość**
 - [x] zakładka Prototypy na podstawie danych samej gry (`--dump-data`): co mod naprawdę tworzy i zmienia, ze wszystkimi wartościami, także dla kopii przez `table.deepcopy`; „który mod zmienił ten przedmiot i na co?”; *w 0.2.1 (wersja zapoznawcza)*
 - [x] panel właściwości bloku: zdrowie, prędkość, ekwipunek, obrażenia… jako pola „oryginał → twoja wartość”, zapisywane z powrotem w Lua bloku; *w 0.2.1 (wersja zapoznawcza)*
 - [x] szybka próba w grze: jeden przycisk uruchamia Factorio na mapie testowej, a nowości są już w ekwipunku; *w 0.3.0*
@@ -59,9 +59,9 @@ Gdzie projekt jest teraz i co dalej. Wersje to cele, a nie terminy; kolejność 
 - [x] tłumaczenia nowych bloków: ich klucze trafiają do wszystkich języków moda, oznaczone jako nieprzetłumaczone w zakładce Lokalizacja; *w 0.3.0*
 
 **0.4: wygodny edytor**
-- [ ] Najpierw sprawdzić zapis, zmiany zewnętrzne oraz cofanie i ponawianie. Potem Ctrl+Spacja dla jednej zainstalowanej wersji API Factorio, a następnie opis i podpowiedzi parametrów. [Plan rozwoju edytora (rosyjski)](docs/editor-plan.md)
+- [x] W `control.lua` Ctrl+Spacja uzupełnia nazwy API i zdarzeń. Podpowiedzi pokazują opisy zdarzeń i parametry `script.on_event`. [Plan rozwoju edytora (rosyjski)](docs/editor-plan.md)
 - [x] Stan zależności profilu domyślnego jest dostępny (PR #2). Pełny graf należy do planu zestawów.
-- [ ] Bezpieczne poprawki: najpierw wielkość liter w jednoznacznej ścieżce, potem brakujące klucze tłumaczeń.
+- [x] Można poprawić wielkość liter w jednoznacznych ścieżkach i dodać brakujące klucze języka domyślnego. Obie zmiany można cofnąć.
 - [x] Ikony gry podstawowej i zależności w widoku receptur.
 
 Po 0.4: wyświetlić odblokowania i zastosowania receptur, następnie edytować receptury i technologie osobnym modem. [→](docs/modpack-plan.md)

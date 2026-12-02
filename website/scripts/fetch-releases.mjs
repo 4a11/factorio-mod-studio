@@ -11,7 +11,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 const REPOSITORY = '4a11/factorio-mod-studio';
-const API = `https://api.github.com/repos/${REPOSITORY}/releases?per_page=100`;
+const API = `https://api.github.com/repos/${REPOSITORY}/releases`;
 const DOWNLOADS = `https://github.com/${REPOSITORY}/releases/`;
 const SNAPSHOT = fileURLToPath(new URL('../src/data/releases.json', import.meta.url));
 const TIMEOUT_MS = 15_000;
@@ -61,20 +61,29 @@ async function main() {
   const token = process.env.GITHUB_TOKEN;
   if (token) headers.Authorization = `Bearer ${token}`;
 
+  const fetchJson = async (url) => {
+    const response = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+    return response.json();
+  };
+
   let items;
+  let latest;
   try {
-    const response = await fetch(API, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (!response.ok) return keep(`GitHub answered ${response.status}`);
-    items = await response.json();
+    [items, latest] = await Promise.all([
+      fetchJson(`${API}?per_page=100`),
+      fetchJson(`${API}/latest`).catch(() => null),
+    ]);
   } catch (error) {
-    return keep(`GitHub could not be reached (${error?.name ?? 'error'})`);
+    return keep(error?.message ?? 'GitHub could not be reached');
   }
 
   if (!Array.isArray(items)) return keep('GitHub sent something that is not a list');
-  const releases = items
-    .map(toRelease)
-    .filter(Boolean)
-    .sort((a, b) => b.date.localeCompare(a.date));
+  const byTag = new Map(items.map(toRelease).filter(Boolean).map((release) => [release.tag, release]));
+  // The releases list can lag behind the latest stable endpoint after publishing.
+  const stable = toRelease(latest);
+  if (stable && !stable.prerelease) byTag.set(stable.tag, stable);
+  const releases = [...byTag.values()].sort((a, b) => b.date.localeCompare(a.date));
   // An empty list would wipe the Download and Changelog pages: more likely a mistake than the truth.
   if (releases.length === 0) return keep('GitHub listed no releases');
 
