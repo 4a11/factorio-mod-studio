@@ -11,9 +11,28 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to build and publish
+        required: true
+        type: string
+      macos_runner:
+        description: macOS runner used to build and sign both macOS archives
+        required: true
+        type: choice
+        default: macos-latest
+        options: [macos-latest, macos-15-intel]
 
 permissions:
   contents: write
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -25,9 +44,11 @@ jobs:
           # macOS builds have to be signed (ad hoc) to start on Apple Silicon; the SDK does that only on macOS.
           - { rid: osx-x64, os: macos-latest }
           - { rid: osx-arm64, os: macos-latest }
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ startsWith(matrix.rid, 'osx-') && (inputs.macos_runner || matrix.os) || matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -36,11 +57,11 @@ jobs:
       - name: Check the tag matches the version
         run: |
           version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match <Version>$version</Version> in Directory.Build.props"
+          if [ "v$version" != "$RELEASE_TAG" ]; then
+            echo "Tag $RELEASE_TAG does not match <Version>$version</Version> in Directory.Build.props"
             exit 1
           fi
-          sh .github/scripts/release-notes.sh "$GITHUB_REF_NAME" > /dev/null   # fails without a CHANGELOG.md section
+          sh .github/scripts/release-notes.sh "$RELEASE_TAG" > /dev/null   # fails without a CHANGELOG.md section
 
       - name: Test
         if: matrix.rid == 'linux-x64'
@@ -53,15 +74,19 @@ jobs:
           dotnet publish src/FactorioModStudio.Desktop $common
           rm -f out/fmstudio/*.pdb   # native debug symbols of the graphics libraries (about 100 MB), not needed to run
 
+      - name: Verify the Apple Silicon executables are signed
+        if: matrix.rid == 'osx-arm64'
+        run: codesign --verify --strict out/fmstudio/fmstudio out/fmstudio/FactorioModStudio
+
       # Something to double-click on Linux and macOS too; both start FactorioModStudio from the unpacked folder, as on Windows.
       - name: Add the double-click launcher
         if: matrix.rid != 'win-x64'
         run: |
           launchers=src/FactorioModStudio.Desktop/launchers
-          if [ "${{ matrix.os }}" = macos-latest ]; then
+          if [ "${{ runner.os }}" = macOS ]; then
             app="out/fmstudio/Factorio Mod Studio.app/Contents"
             mkdir -p "$app/MacOS"
-            version="${GITHUB_REF_NAME#v}"; version="${version%%-*}"   # bundle versions are numbers only: 0.3.0-rc1 -> 0.3.0
+            version="${RELEASE_TAG#v}"; version="${version%%-*}"   # bundle versions are numbers only: 0.3.0-rc1 -> 0.3.0
             sed "s/VERSION/$version/g" "$launchers/macos/Info.plist" > "$app/Info.plist"
             cp "$launchers/macos/launcher" "$app/MacOS/launcher"
             chmod +x "$app/MacOS/launcher"
@@ -73,7 +98,7 @@ jobs:
       - name: Archive
         run: |
           cp README.md LICENSE out/fmstudio/
-          name="fmstudio-$GITHUB_REF_NAME-${{ matrix.rid }}"
+          name="fmstudio-$RELEASE_TAG-${{ matrix.rid }}"
           mkdir dist
           cd out
           if [ "${{ matrix.rid }}" = win-x64 ]; then zip -r "../dist/$name.zip" fmstudio; else tar -czf "../dist/$name.tar.gz" fmstudio; fi
@@ -97,6 +122,7 @@ jobs:
       # Before the download: checkout cleans the folder.
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           sparse-checkout: |
             CHANGELOG.md
             .github
@@ -110,15 +136,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sh .github/scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.md
+          sh .github/scripts/release-notes.sh "$RELEASE_TAG" > notes.md
           preview=""
-          case "$GITHUB_REF_NAME" in v*.*.0) ;; *) preview="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md $preview
+          case "$RELEASE_TAG" in v*.*.0) ;; *) preview="--prerelease" ;; esac
+          gh release create "$RELEASE_TAG" dist/* --verify-tag --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" --notes-file notes.md $preview
 
       # After the GitHub release, so a NuGet problem never holds the archives back.
       - name: Log in to NuGet
         id: nuget
-        if: vars.NUGET_USER != '' && endsWith(github.ref_name, '.0')
+        if: vars.NUGET_USER != '' && endsWith(env.RELEASE_TAG, '.0')
         uses: NuGet/login@v1
         with:
           user: ${{ vars.NUGET_USER }}
