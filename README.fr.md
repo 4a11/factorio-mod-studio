@@ -77,7 +77,10 @@ Où en est le projet et ce qui vient ensuite. Les versions sont des objectifs, p
 **0.6 : graphismes**
 - [ ] un éditeur de sprites dans le studio : créer et modifier des icônes et des sprites, et monter des animations (images, feuille de sprites, aperçu en direct) sans quitter le studio
 
-**0.7 : mondes**
+**0.7 : Blender**
+- [ ] intégrer Blender à Factorio Mod Studio
+
+**0.8 : mondes**
 - [ ] un éditeur de cartes : nouvelles planètes et surfaces, biomes (quelles tuiles, décorations, ressources et ennemis apparaissent et où, via autoplace et expressions de bruit) et paramètres de génération de carte, avec un aperçu du terrain généré
 
 **Plus tard**

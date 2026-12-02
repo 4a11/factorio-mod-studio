@@ -77,7 +77,10 @@ Gdzie projekt jest teraz i co dalej. Wersje to cele, a nie terminy; kolejność 
 **0.6: grafika**
 - [ ] edytor sprite'ów w studiu: tworzenie i edycja ikon i sprite'ów oraz animacje (klatki, arkusz sprite'ów, podgląd na żywo) bez wychodzenia ze studia
 
-**0.7: światy**
+**0.7: Blender**
+- [ ] zintegrować Factorio Mod Studio z Blenderem
+
+**0.8: światy**
 - [ ] edytor map: nowe planety i powierzchnie, biomy (jakie kafelki, dekoracje, surowce i wrogowie pojawiają się gdzie, przez autoplace i wyrażenia szumu) oraz ustawienia generowania mapy, z podglądem wygenerowanego terenu
 
 **Później**

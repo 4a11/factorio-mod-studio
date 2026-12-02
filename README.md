@@ -75,7 +75,10 @@ Where the project stands and what comes next. Versions are goals, not dates; the
 **0.6: graphics**
 - [ ] a sprite editor in the studio: create and edit icons and sprites, and build animations (frames, sprite sheet, live preview) without leaving the studio
 
-**0.7: worlds**
+**0.7: Blender**
+- [ ] integrate Factorio Mod Studio with Blender
+
+**0.8: worlds**
 - [ ] a map editor: new planets and surfaces, biomes (which tiles, decoratives, resources and enemies appear where, through autoplace and noise expressions) and map generation settings, with a preview of the generated terrain
 
 **Later**

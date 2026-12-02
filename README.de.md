@@ -77,7 +77,10 @@ also [eröffnen Sie ein Issue](https://github.com/4a11/factorio-mod-studio/issue
 **0.6: Grafik**
 - [ ] ein Sprite-Editor im Studio: Icons und Sprites erstellen und bearbeiten, Animationen bauen (Frames, Spritesheet, Live-Vorschau), ohne das Studio zu verlassen
 
-**0.7: Welten**
+**0.7: Blender**
+- [ ] Factorio Mod Studio mit Blender integrieren
+
+**0.8: Welten**
 - [ ] ein Karteneditor: neue Planeten und Oberflächen, Biome (welche Kacheln, Dekorationen, Ressourcen und Gegner wo erscheinen, über Autoplace und Noise-Ausdrücke) und Einstellungen der Kartengenerierung, mit einer Vorschau des erzeugten Geländes
 
 **Später**

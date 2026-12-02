@@ -77,7 +77,10 @@ Dónde está el proyecto y qué viene después. Las versiones son objetivos, no 
 **0.6: gráficos**
 - [ ] un editor de sprites en el estudio: crear y editar iconos y sprites, y montar animaciones (fotogramas, hoja de sprites, vista previa en vivo) sin salir del estudio
 
-**0.7: mundos**
+**0.7: Blender**
+- [ ] integrar Factorio Mod Studio con Blender
+
+**0.8: mundos**
 - [ ] un editor de mapas: nuevos planetas y superficies, biomas (qué casillas, decoraciones, recursos y enemigos aparecen y dónde, mediante autoplace y expresiones de ruido) y ajustes de generación del mapa, con una vista previa del terreno generado
 
 **Más adelante**
