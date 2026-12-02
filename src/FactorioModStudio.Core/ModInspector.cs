@@ -78,7 +78,14 @@ public static class ModInspector
             foreach (var raw in scan.Prototypes)
             {
                 var display = DisplayName(locale, raw.Type, raw.Name);
-                prototypes.Add(new PrototypeInfo(raw.Type, raw.Name, display, IconOf(raw.Table, modName), file.Path, raw.Line) { CopyOf = raw.CopyOf });
+                var icon = IconOf(raw.Table);
+                var prefix = $"__{modName}__/";
+                var localIcon = modName is not null && icon?.StartsWith(prefix, StringComparison.Ordinal) == true;
+                prototypes.Add(new PrototypeInfo(raw.Type, raw.Name, display, localIcon ? icon![prefix.Length..] : null, file.Path, raw.Line)
+                {
+                    CopyOf = raw.CopyOf,
+                    ExternalIcon = !localIcon && icon?.StartsWith("__", StringComparison.Ordinal) == true ? icon : null
+                });
                 if (raw.Type == "recipe") recipes.Add(ToRecipe(raw, display, file.Path));
             }
 
@@ -179,15 +186,8 @@ public static class ModInspector
         return null;
     }
 
-    private static string? IconOf(LuaTable table, string? modName)
-    {
-        var icon = table.String("icon")
-                   ?? (table.Table("icons")?.Items.FirstOrDefault() as LuaTable)?.String("icon");
-        if (icon is null || modName is null) return null;
-
-        var prefix = $"__{modName}__/";
-        return icon.StartsWith(prefix, StringComparison.Ordinal) ? icon[prefix.Length..] : null;
-    }
+    private static string? IconOf(LuaTable table) =>
+        table.String("icon") ?? (table.Table("icons")?.Items.FirstOrDefault() as LuaTable)?.String("icon");
 
     private static RecipeInfo ToRecipe(RawPrototype raw, string? displayName, string file)
     {

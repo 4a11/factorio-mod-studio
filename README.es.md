@@ -62,7 +62,7 @@ Dónde está el proyecto y qué viene después. Las versiones son objetivos, no 
 - [ ] Primero, comprobar el guardado, los cambios externos y deshacer/rehacer. Después, Ctrl+Espacio para una versión instalada de la API de Factorio, seguido de ayuda al pasar el cursor y de parámetros. [Plan del editor (ruso)](docs/editor-plan.md)
 - [x] Estado de dependencias del perfil predeterminado disponible (PR #2). El grafo completo pertenece al plan de conjuntos.
 - [ ] Correcciones seguras: primero mayúsculas y minúsculas de rutas con coincidencia única, luego claves de traducción que faltan.
-- [ ] Opcional: iconos del juego base y sus dependencias en la vista de recetas.
+- [x] Iconos del juego base y de las dependencias en la vista de recetas.
 
 Después de 0.4: mostrar primero desbloqueos y usos de recetas, luego editar recetas y tecnologías con un mod de parches. [→](docs/modpack-plan.md)
 

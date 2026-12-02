@@ -153,12 +153,21 @@ export function renderPrototypes(o, { el, state, openFile, fileUrl, rerender, ga
 
   // ------------------------------------------------------------ rows
 
-  const icon = (p) => (!touched && iconOf(p)
-    ? el('img', { class: 'thumb proto-thumb', loading: 'lazy', alt: '', src: fileUrl(iconOf(p)) })
-    : el('span', { class: `fi-icon ${familyOf(p.type).icon}`, 'aria-hidden': 'true' }));
+  const icon = (p, recipe = recipeOf(p)) => {
+    const local = !touched && iconOf(p);
+    const src = recipe?.iconUrl || (local && fileUrl(local));
+    const fallback = () => el('span', { class: `fi-icon ${familyOf(p.type).icon}`, 'aria-hidden': 'true' });
+    return src
+      ? el('img', { class: 'thumb proto-thumb' + (recipe ? ' proto-recipe-thumb' : ''), loading: 'lazy', alt: '', src,
+        onerror: (event) => event.currentTarget.replaceWith(fallback()) })
+      : fallback();
+  };
 
   const itemChip = (item) => el('span', { class: 'chip proto-item' + (item.type === 'fluid' ? ' accent' : ''), title: item.type,
-    text: `${item.amount === null || item.amount === undefined ? '' : `${fmtNum(item.amount)}× `}${item.name}` });
+  },
+  item.iconUrl && el('img', { class: 'proto-item-icon', loading: 'lazy', alt: '', src: item.iconUrl,
+    onerror: (event) => event.currentTarget.remove() }),
+  `${item.amount === null || item.amount === undefined ? '' : `${fmtNum(item.amount)}× `}${item.name}`);
 
   // "2× iron-plate → 1× my-chest · crafting · 0.5 s"
   const recipeLine = (r) => el('span', { class: 'proto-recipe', 'data-testid': 'proto-recipe' },
@@ -187,10 +196,13 @@ export function renderPrototypes(o, { el, state, openFile, fileUrl, rerender, ga
   const nameRow = (group) => {
     const first = group.items[0];
     const display = group.items.find((p) => p.displayName) ?? first;
+    const recipe = group.items.map(recipeOf).find(Boolean);
+    const thumbnail = group.items.find((p) => p.icon);
     return el('div', { class: 'proto-row by-name', role: 'button', tabindex: '0', 'data-testid': 'proto-row',
       onclick: () => openFile(first.file, first.line),
       onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openFile(first.file, first.line); } } },
-    icon(group.items.find((p) => p.icon) ?? first), nameBlock({ ...display, name: group.name, copyOf: group.items.find((p) => p.copyOf)?.copyOf }, group.items.map(recipeOf).find(Boolean)),
+    thumbnail ? icon(thumbnail) : icon(first, recipe),
+    nameBlock({ ...display, name: group.name, copyOf: group.items.find((p) => p.copyOf)?.copyOf }, recipe),
     el('span', { class: 'proto-type-chips' }, group.items.map((p) => el('button', {
       type: 'button', class: 'chip proto-type mono', title: `${p.file}:${p.line}`,
       onclick: (e) => { e.stopPropagation(); openFile(p.file, p.line); }, text: p.type }))),

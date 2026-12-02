@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net;
 using System.Text.Json;
 using FactorioModStudio.Core;
@@ -57,6 +58,63 @@ public class UiServerTests
 
         var dep = await GetJson(http, "/api/mods/" + zipped.GetProperty("id").GetString());
         Assert.Equal("zipped-dep", dep.GetProperty("info").GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task RecipesPreviewIconsFromTheGameAndTheResolvedDependencyVersion()
+    {
+        using var mod = Fixtures.ValidMod();
+        using var game = new TempDir();
+        using var installed = new TempDir();
+        mod.Write("info.json", """{"name":"my-mod","version":"1.0.0","title":"Recipe mod","author":"a","factorio_version":"2.0","dependencies":["base","lib < 2.0.0"]}""");
+        mod.Write("data.lua", """
+            data:extend({
+              { type = "recipe", name = "mixed",
+                ingredients = { {type = "fluid", name = "shared", amount = 2}, {"shared", 1}, {"unknown", 1} },
+                results = { {type = "item", name = "library-part", amount = 1} } },
+              { type = "recipe", name = "custom-icon", icon = "__base__/graphics/fluid.png",
+                ingredients = {}, results = {} }
+            })
+            """);
+        game.Write("data/base/info.json", """{"name":"base","version":"2.0.0","title":"Base","author":"Factorio"}""");
+        game.Write("data/base/data.lua", """
+            data:extend({
+              { type = "item", name = "shared", icon = "__base__/graphics/item.png" },
+              { type = "fluid", name = "shared", icon = "__base__/graphics/fluid.png" }
+            })
+            """);
+        game.Write("data/base/graphics/item.png", "base item icon");
+        game.Write("data/base/graphics/fluid.png", "base fluid icon");
+        foreach (var version in new[] { "1.0.0", "2.0.0" })
+        {
+            Fixtures.WriteModZip(installed.Path, "lib", version, "base");
+            using var zip = ZipFile.Open(installed.Combine($"lib_{version}.zip"), ZipArchiveMode.Update);
+            using (var lua = new StreamWriter(zip.GetEntry($"lib_{version}/data.lua")!.Open()))
+                lua.Write("""data:extend({{type = "module", name = "library-part", icons = {{icon = "__lib__/graphics/part.png"}}}})""");
+            using (var icon = new StreamWriter(zip.CreateEntry($"lib_{version}/graphics/part.png").Open()))
+                icon.Write(version);
+        }
+
+        var context = new ProjectContext(mod.Path, new ProjectConfig(), configFileExists: false);
+        await using var ui = await UiServer.StartAsync(context,
+            new UiOptions(Port: 0, ExtraModFolders: [installed.Path], FactorioExecutable: game.Combine("bin/x64/factorio")));
+        using var http = new HttpClient { BaseAddress = new Uri(ui.Url) };
+        var recipes = (await GetJson(http, "/api/mods/project")).GetProperty("recipes").EnumerateArray().ToArray();
+        var mixed = recipes.Single(r => r.GetProperty("name").GetString() == "mixed");
+        var ingredients = mixed.GetProperty("ingredients");
+        async Task<string> ReadIcon(JsonElement recipeOrItem)
+        {
+            using var response = await http.GetAsync(recipeOrItem.GetProperty("iconUrl").GetString());
+            response.EnsureSuccessStatusCode();
+            Assert.Equal("image/png", response.Content.Headers.ContentType?.MediaType);
+            return await response.Content.ReadAsStringAsync();
+        }
+        Assert.Equal("base fluid icon", await ReadIcon(ingredients[0]));
+        Assert.Equal("base item icon", await ReadIcon(ingredients[1]));
+        Assert.False(ingredients[2].TryGetProperty("iconUrl", out _));
+        Assert.Equal("1.0.0", await ReadIcon(mixed.GetProperty("results")[0]));
+        Assert.Equal("1.0.0", await ReadIcon(mixed));
+        Assert.Equal("base fluid icon", await ReadIcon(recipes.Single(r => r.GetProperty("name").GetString() == "custom-icon")));
     }
 
     [Fact]

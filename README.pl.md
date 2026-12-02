@@ -62,7 +62,7 @@ Gdzie projekt jest teraz i co dalej. Wersje to cele, a nie terminy; kolejność 
 - [ ] Najpierw sprawdzić zapis, zmiany zewnętrzne oraz cofanie i ponawianie. Potem Ctrl+Spacja dla jednej zainstalowanej wersji API Factorio, a następnie opis i podpowiedzi parametrów. [Plan rozwoju edytora (rosyjski)](docs/editor-plan.md)
 - [x] Stan zależności profilu domyślnego jest dostępny (PR #2). Pełny graf należy do planu zestawów.
 - [ ] Bezpieczne poprawki: najpierw wielkość liter w jednoznacznej ścieżce, potem brakujące klucze tłumaczeń.
-- [ ] Opcjonalnie: ikony gry podstawowej i zależności w widoku receptur.
+- [x] Ikony gry podstawowej i zależności w widoku receptur.
 
 Po 0.4: wyświetlić odblokowania i zastosowania receptur, następnie edytować receptury i technologie osobnym modem. [→](docs/modpack-plan.md)
 
