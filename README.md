@@ -89,7 +89,6 @@ Where the project stands and what comes next. Versions are goals, not dates; the
 
 **Later**
 - Adjust balance through a separate patch mod with inspectable Lua.
-- running tests written for [FactorioTest](https://mods.factorio.com/mod/factorio-test) from the studio
 - an editor extension (VS Code) on top of the same API
 
 ## Why
