@@ -6,7 +6,7 @@
 juego, tradúcelo, empaqueta una versión limpia y pruébalo con un conjunto de mods aislado: en una ventana propia, desde la línea de
 comandos o en tu navegador. Todo funciona en tu equipo, junto a tu editor de código habitual.
 
-> **Versión temprana (0.3).** La lógica está cubierta por pruebas; `smoke` está verificado con Factorio 1.1, 2.0 y 2.1 en Linux (CI), y `run` con 2.1
+> **Versión temprana ([0.4.0](https://github.com/4a11/factorio-mod-studio/releases/tag/v0.4.0)).** La lógica está cubierta por pruebas; `smoke` está verificado con Factorio 1.1, 2.0 y 2.1 en Linux (CI), y `run` con 2.1
 > en Windows. macOS aún no se ha probado. Los comentarios y los informes de errores son muy bienvenidos.
 > La aplicación de escritorio funciona en Windows y Linux (probada en Fedora 45 con KDE Plasma); para macOS está compilada, pero aún no se ha probado.
 > Proyecto comunitario no oficial, sin relación con Wube Software. «Factorio» es una marca de Wube Software Ltd.
@@ -50,7 +50,7 @@ Dónde está el proyecto y qué viene después. Las versiones son objetivos, no 
 - [x] instalación en una línea: la herramienta publicada en NuGet (`dotnet tool install -g FactorioModStudio.Cli`), sin clonar; *publicado: 0.2.0*
 - [x] versiones de Factorio instaladas por el estudio: `fmstudio factorio install 2.0` descarga el servidor sin interfaz gratuito (Linux, WSL, CI), donde `smoke` lo encuentra, también desde la pestaña Compilación; *la descarga real de 1.1, 2.0 y 2.1 probada con pruebas de humo en la CI*
 
-**0.3: ahora, ver y editar el contenido**
+**0.3: ver y editar el contenido**
 - [x] la pestaña Prototipos con los datos del propio juego (`--dump-data`): lo que el mod crea y cambia de verdad, con todos los valores, también en copias hechas con `table.deepcopy`; «¿qué mod cambió este objeto, y cómo?»; *en 0.2.1 (vista previa)*
 - [x] un panel de propiedades para los bloques: vida, velocidad, inventario, daño… como campos «original → tu valor» que se escriben de vuelta en el Lua del bloque; *en 0.2.1 (vista previa)*
 - [x] probar rápido en el juego: un botón abre Factorio en un mapa de prueba con lo nuevo ya en el inventario; *en 0.3.0*
@@ -59,10 +59,10 @@ Dónde está el proyecto y qué viene después. Las versiones son objetivos, no 
 - [x] traducciones de los bloques nuevos: sus claves se añaden a todos los idiomas del mod, marcadas como sin traducir en la pestaña Localización; *en 0.3.0*
 
 **0.4: un editor cómodo**
-- [ ] Primero, comprobar el guardado, los cambios externos y deshacer/rehacer. Después, Ctrl+Espacio para una versión instalada de la API de Factorio, seguido de ayuda al pasar el cursor y de parámetros.
+- [x] En `control.lua`, Ctrl+Espacio completa nombres de la API y eventos. Las ayudas muestran la descripción del evento y los parámetros de `script.on_event`.
 - [x] Estado de dependencias del perfil predeterminado disponible (PR #2). El grafo completo pertenece al plan de conjuntos.
-- [ ] Correcciones seguras: primero mayúsculas y minúsculas de rutas con coincidencia única, luego claves de traducción que faltan.
-- [ ] Opcional: iconos del juego base y sus dependencias en la vista de recetas.
+- [x] Se pueden corregir las mayúsculas de rutas inequívocas y añadir claves que faltan en el idioma predeterminado. Ambas acciones se pueden deshacer.
+- [x] Iconos del juego base y de las dependencias en la vista de recetas.
 
 Después de 0.4: mostrar primero desbloqueos y usos de recetas, luego editar recetas y tecnologías con un mod de parches.
 

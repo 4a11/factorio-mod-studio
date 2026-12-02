@@ -6,7 +6,7 @@
 bevor das Spiel es tut, sie übersetzen, ein sauberes Release packen und sie mit einem isolierten Mod-Satz testen: in einem eigenen
 Programmfenster, auf der Kommandozeile oder im Browser. Alles läuft auf Ihrem Rechner, neben Ihrem gewohnten Code-Editor.
 
-> **Frühe Version (0.3).** Die Logik ist durch Tests abgedeckt; `smoke` ist mit Factorio 1.1, 2.0 und 2.1 unter Linux (CI) geprüft, `run` mit 2.1
+> **Frühe Version ([0.4.0](https://github.com/4a11/factorio-mod-studio/releases/tag/v0.4.0)).** Die Logik ist durch Tests abgedeckt; `smoke` ist mit Factorio 1.1, 2.0 und 2.1 unter Linux (CI) geprüft, `run` mit 2.1
 > unter Windows. macOS wurde noch nicht ausprobiert. Rückmeldungen und Fehlerberichte sind sehr willkommen.
 > Die Desktop-App läuft unter Windows und Linux (ausprobiert mit Fedora 45 und KDE Plasma); für macOS ist sie gebaut, aber noch nicht ausprobiert.
 > Inoffizielles Community-Projekt, nicht mit Wube Software verbunden. „Factorio“ ist eine Marke der Wube Software Ltd.
@@ -50,7 +50,7 @@ also [eröffnen Sie ein Issue](https://github.com/4a11/factorio-mod-studio/issue
 - [x] Installation in einer Zeile: das Werkzeug auf NuGet veröffentlicht (`dotnet tool install -g FactorioModStudio.Cli`), kein Klonen nötig; *veröffentlicht: 0.2.0*
 - [x] Factorio-Versionen installiert das Studio selbst: `fmstudio factorio install 2.0` lädt den kostenlosen Headless-Server (Linux, WSL, CI), wo `smoke` ihn findet, auch aus dem Build-Tab; *der echte Download für 1.1, 2.0 und 2.1 in der CI mit Smoke-Tests geprüft*
 
-**0.3: jetzt, Inhalte sehen und bearbeiten**
+**0.3: Inhalte sehen und bearbeiten**
 - [x] der Prototypen-Tab aus den Daten des Spiels selbst (`--dump-data`): was der Mod wirklich anlegt und ändert, mit allen Werten, auch für Kopien per `table.deepcopy`; „Welcher Mod hat diesen Gegenstand geändert, und wie?“; *in 0.2.1 (Vorschau)*
 - [x] ein Eigenschaften-Panel für Bausteine: Lebenspunkte, Tempo, Inventar, Schaden… als Felder „Original → Ihr Wert“, die zurück ins Lua des Bausteins geschrieben werden; *in 0.2.1 (Vorschau)*
 - [x] schnell im Spiel ausprobieren: ein Knopf startet Factorio auf einer Testkarte, das Neue liegt schon im Inventar; *in 0.3.0*
@@ -59,10 +59,10 @@ also [eröffnen Sie ein Issue](https://github.com/4a11/factorio-mod-studio/issue
 - [x] Übersetzungen neuer Bausteine: ihre Schlüssel kommen in alle Sprachen des Mods, im Lokalisierungs-Tab als unübersetzt markiert; *in 0.3.0*
 
 **0.4: ein komfortabler Editor**
-- [ ] Zuerst Speichern, externe Änderungen und Rückgängig/Wiederholen prüfen. Danach Strg+Leertaste für eine installierte Factorio-API-Version, gefolgt von Kurzinfos und Parameterhilfe.
+- [x] In `control.lua` ergänzt Strg+Leertaste API-Namen und Ereignisse. Hinweise zeigen Ereignisbeschreibungen und Parameter von `script.on_event`.
 - [x] Abhängigkeitsstatus für das Standardprofil ist verfügbar (PR #2). Der vollständige Graph gehört zum Sammlungsplan.
-- [ ] Sichere Schnellkorrekturen: zuerst eindeutige Groß-/Kleinschreibung von Pfaden, dann fehlende Lokalisierungsschlüssel.
-- [ ] Optional: Symbole aus dem Basisspiel und Abhängigkeiten in der Rezeptansicht.
+- [x] Rückgängig machbare Korrekturen berichtigen die Schreibweise eindeutiger Ressourcenpfade und ergänzen fehlende Schlüssel der Standardsprache.
+- [x] Symbole aus dem Basisspiel und aus Abhängigkeiten in der Rezeptansicht.
 
 Nach 0.4: zuerst Freischaltung und Verwendung von Rezepten anzeigen, danach Rezepte und Technologien per Patch-Mod bearbeiten.
 

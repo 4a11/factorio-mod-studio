@@ -29,12 +29,18 @@ public sealed record BlockSummary(string File, string? Title, IReadOnlyList<stri
 
 public sealed record PrototypeInfo(string Type, string Name, string? DisplayName, string? Icon, string File, int Line)
 {
+    /// <summary>A Factorio icon path in another mod, such as __base__/graphics/icons/iron-plate.png.</summary>
+    public string? ExternalIcon { get; init; }
+
     /// <summary>For a copy of an existing prototype (table.deepcopy, the building blocks): the original's name. The copy has the
     /// original's values except what the file changes, so the recipe of a copied recipe is often not known here.</summary>
     public string? CopyOf { get; init; }
 }
 
-public sealed record RecipeItem(string Type, string Name, double? Amount);
+public sealed record RecipeItem(string Type, string Name, double? Amount)
+{
+    public string? IconUrl { get; init; }
+}
 
 public sealed record RecipeInfo(
     string Name,
@@ -44,7 +50,10 @@ public sealed record RecipeInfo(
     IReadOnlyList<RecipeItem> Ingredients,
     IReadOnlyList<RecipeItem> Results,
     string File,
-    int Line);
+    int Line)
+{
+    public string? IconUrl { get; init; }
+}
 
 /// <summary>An existing prototype (from the base game or another mod) that this mod references through <c>data.raw</c>.</summary>
 public sealed record TouchedPrototype(string Type, string Name, string File, int Line);

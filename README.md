@@ -6,7 +6,7 @@
 translate it, pack a clean release and test-run it with an isolated set of mods: in a desktop window of its own, from the
 command line or in your browser. It runs entirely on your machine and works next to your usual code editor.
 
-> **Early version (0.3).** The logic is covered by tests; `smoke` is checked against Factorio 1.1, 2.0 and 2.1 on Linux (CI), `run` with 2.1
+> **Early version ([0.4.0](https://github.com/4a11/factorio-mod-studio/releases/tag/v0.4.0)).** The logic is covered by tests; `smoke` is checked against Factorio 1.1, 2.0 and 2.1 on Linux (CI), `run` with 2.1
 > on Windows. macOS has not been tried yet. Feedback and bug reports are very welcome.
 > The desktop app works on Windows and Linux (tried on Fedora 45 with KDE Plasma); for macOS it is built but not tried yet.
 > Unofficial community project, not affiliated with Wube Software. "Factorio" is a trademark of Wube Software Ltd.
@@ -48,7 +48,7 @@ Where the project stands and what comes next. Versions are goals, not dates; the
 - [x] one-line install: the tool published to NuGet (`dotnet tool install -g FactorioModStudio.Cli`), no clone needed; *published: 0.2.0*
 - [x] Factorio versions installed by the studio: `fmstudio factorio install 2.0` downloads the free headless server (Linux, WSL, CI), where `smoke` finds it, also from the Build tab; *the real download for 1.1, 2.0 and 2.1 smoke-tested in CI*
 
-**0.3: now, see and edit content**
+**0.3: see and edit content**
 - [x] the Prototypes tab from the game's own data (`--dump-data`): what the mod really creates and changes, with every value, also for copies made with `table.deepcopy`; "which mod changed this item, and to what?"; *in 0.2.1 (preview)*
 - [x] a properties panel for building blocks: health, speed, inventory, damage... as fields showing "original → yours", written back into the block's Lua; *in 0.2.1 (preview)*
 - [x] a quick try in the game: one button starts Factorio on a test map with the new items already in the inventory; *in 0.3.0*
@@ -57,10 +57,10 @@ Where the project stands and what comes next. Versions are goals, not dates; the
 - [x] translations of new blocks: their keys added to every language of the mod, marked as untranslated in the Localization tab; *in 0.3.0*
 
 **0.4: a comfortable editor**
-- [ ] First: verify saving, external changes, and Undo/Redo. Then add Ctrl+Space for one installed Factorio API version, followed by hover and parameter hints.
+- [x] In `control.lua`, Ctrl+Space completes Factorio API names and events. Inline help shows event descriptions and `script.on_event` parameters.
 - [x] Dependency status for the default profile is in place (PR #2). The full dependency graph belongs to the mod collections plan.
-- [ ] Safe quick fixes: correct path casing only when there is one match, then add missing locale keys.
-- [ ] If time allows: show base-game and dependency icons in the existing recipe view.
+- [x] Undoable fixes correct unambiguous asset path casing and add missing default-language keys.
+- [x] Show base-game and dependency icons in the recipe view.
 
 After 0.4: show recipe unlocks and uses first, then edit recipes and technologies through a patch mod.
 
