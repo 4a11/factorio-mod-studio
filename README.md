@@ -62,7 +62,6 @@ Where the project stands and what comes next. Versions are goals, not dates; the
 - [x] Undoable fixes correct unambiguous asset path casing and add missing default-language keys.
 - [x] Show base-game and dependency icons in the recipe view.
 
-After 0.4: show recipe unlocks and uses first, then edit recipes and technologies through a patch mod.
 
 **0.5: release workflow**
 - [ ] version bump and changelog entry in one step (`fmstudio bump patch|minor|major`)

@@ -64,7 +64,6 @@ also [eröffnen Sie ein Issue](https://github.com/4a11/factorio-mod-studio/issue
 - [x] Rückgängig machbare Korrekturen berichtigen die Schreibweise eindeutiger Ressourcenpfade und ergänzen fehlende Schlüssel der Standardsprache.
 - [x] Symbole aus dem Basisspiel und aus Abhängigkeiten in der Rezeptansicht.
 
-Nach 0.4: zuerst Freischaltung und Verwendung von Rezepten anzeigen, danach Rezepte und Technologien per Patch-Mod bearbeiten.
 
 **0.5: Release-Ablauf**
 - [ ] Version erhöhen und Changelog-Eintrag in einem Schritt (`fmstudio bump patch|minor|major`)

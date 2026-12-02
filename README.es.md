@@ -64,7 +64,6 @@ Dónde está el proyecto y qué viene después. Las versiones son objetivos, no 
 - [x] Se pueden corregir las mayúsculas de rutas inequívocas y añadir claves que faltan en el idioma predeterminado. Ambas acciones se pueden deshacer.
 - [x] Iconos del juego base y de las dependencias en la vista de recetas.
 
-Después de 0.4: mostrar primero desbloqueos y usos de recetas, luego editar recetas y tecnologías con un mod de parches.
 
 **0.5: flujo de publicación**
 - [ ] subir la versión y añadir la entrada del changelog en un solo paso (`fmstudio bump patch|minor|major`)

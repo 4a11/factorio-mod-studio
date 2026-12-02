@@ -64,7 +64,6 @@ Où en est le projet et ce qui vient ensuite. Les versions sont des objectifs, p
 - [x] Les corrections ajustent la casse des chemins sans ambiguïté et ajoutent les clés manquantes de la langue par défaut. Elles peuvent être annulées.
 - [x] Icônes du jeu de base et des dépendances dans la vue des recettes.
 
-Après 0.4 : afficher les déblocages et usages des recettes, puis modifier recettes et technologies par un mod de correctifs.
 
 **0.5 : processus de publication**
 - [ ] montée de version et entrée de changelog en une étape (`fmstudio bump patch|minor|major`)

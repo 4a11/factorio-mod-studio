@@ -64,7 +64,6 @@ Gdzie projekt jest teraz i co dalej. Wersje to cele, a nie terminy; kolejność 
 - [x] Można poprawić wielkość liter w jednoznacznych ścieżkach i dodać brakujące klucze języka domyślnego. Obie zmiany można cofnąć.
 - [x] Ikony gry podstawowej i zależności w widoku receptur.
 
-Po 0.4: wyświetlić odblokowania i zastosowania receptur, następnie edytować receptury i technologie osobnym modem.
 
 **0.5: proces wydawania**
 - [ ] podbicie wersji i wpis do changelogu w jednym kroku (`fmstudio bump patch|minor|major`)
