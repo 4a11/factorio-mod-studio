@@ -59,12 +59,12 @@ Dónde está el proyecto y qué viene después. Las versiones son objetivos, no 
 - [x] traducciones de los bloques nuevos: sus claves se añaden a todos los idiomas del mod, marcadas como sin traducir en la pestaña Localización; *en 0.3.0*
 
 **0.4: un editor cómodo**
-- [x] En `control.lua`, Ctrl+Espacio completa nombres de la API y eventos. Las ayudas muestran la descripción del evento y los parámetros de `script.on_event`. [Plan del editor (ruso)](docs/editor-plan.md)
+- [x] En `control.lua`, Ctrl+Espacio completa nombres de la API y eventos. Las ayudas muestran la descripción del evento y los parámetros de `script.on_event`.
 - [x] Estado de dependencias del perfil predeterminado disponible (PR #2). El grafo completo pertenece al plan de conjuntos.
 - [x] Se pueden corregir las mayúsculas de rutas inequívocas y añadir claves que faltan en el idioma predeterminado. Ambas acciones se pueden deshacer.
 - [x] Iconos del juego base y de las dependencias en la vista de recetas.
 
-Después de 0.4: mostrar primero desbloqueos y usos de recetas, luego editar recetas y tecnologías con un mod de parches. [→](docs/modpack-plan.md)
+Después de 0.4: mostrar primero desbloqueos y usos de recetas, luego editar recetas y tecnologías con un mod de parches.
 
 **0.5: flujo de publicación**
 - [ ] subir la versión y añadir la entrada del changelog en un solo paso (`fmstudio bump patch|minor|major`)
@@ -73,7 +73,7 @@ Después de 0.4: mostrar primero desbloqueos y usos de recetas, luego editar rec
 - [ ] Compilación: elegir el perfil, mods adicionales y una partida guardada; un historial de ejecuciones para comparar
 
 **Conjuntos de mods y equilibrio (previsto, sin versión asignada)**
-- [ ] Gestionar conjuntos existentes de mods, visualizar dependencias y cadenas de tecnologías y recetas, y ajustar el equilibrio mediante un mod de parches separado. Primero, perfiles y gráficos de consulta. [Plan por etapas (ruso)](docs/modpack-plan.md).
+- [ ] Gestionar conjuntos existentes de mods, visualizar dependencias y cadenas de tecnologías y recetas, y ajustar el equilibrio mediante un mod de parches separado. Primero, perfiles y gráficos de consulta.
 
 **0.6: gráficos**
 - [ ] un editor de sprites en el estudio: crear y editar iconos y sprites, y montar animaciones (fotogramas, hoja de sprites, vista previa en vivo) sin salir del estudio
