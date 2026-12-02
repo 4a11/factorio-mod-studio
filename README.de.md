@@ -71,9 +71,6 @@ also [eröffnen Sie ein Issue](https://github.com/4a11/factorio-mod-studio/issue
 - [ ] ein fertiger GitHub-Actions-Workflow (`fmstudio init --ci`): bei jedem Push prüfen, packen und smoke-testen
 - [ ] Build: Profil, zusätzliche Mods und einen Spielstand wählen; ein Verlauf der Läufe zum Vergleichen
 
-**Mod-Sammlungen und Balance (geplant, ohne Versionsziel)**
-- [ ] Bestehende Mod-Sammlungen verwalten, Abhängigkeiten und Technologie-/Rezeptketten visualisieren und Balance über einen separaten Patch-Mod ändern. Zuerst Profile und lesende Graphansichten.
-
 **0.6: Grafik**
 - [ ] ein Sprite-Editor im Studio: Icons und Sprites erstellen und bearbeiten, Animationen bauen (Frames, Spritesheet, Live-Vorschau), ohne das Studio zu verlassen
 
@@ -83,7 +80,17 @@ also [eröffnen Sie ein Issue](https://github.com/4a11/factorio-mod-studio/issue
 **0.8: Welten**
 - [ ] ein Karteneditor: neue Planeten und Oberflächen, Biome (welche Kacheln, Dekorationen, Ressourcen und Gegner wo erscheinen, über Autoplace und Noise-Ausdrücke) und Einstellungen der Kartengenerierung, mit einer Vorschau des erzeugten Geländes
 
+**0.9: Mod-Sammlungen und Abhängigkeiten**
+- [ ] Ein Profil mit genauen Mod-Versionen speichern und in einem leeren Arbeitsverzeichnis wiederherstellen.
+- [ ] Mod-Abhängigkeiten anzeigen. Für einen Gegenstand sehen, welche Rezepte ihn herstellen, welche Technologien diese freischalten und welche Rezepte ihn verbrauchen.
+
+**1.0: Freigabekriterien**
+- [ ] Auf einer frischen Installation anhand der Anleitung eine Maschine mit Rezept, Übersetzung und Grafik erstellen, in Factorio testen und das Release-ZIP bauen.
+- [ ] Ein Projekt aus Studio 0.4 mit allen manuellen Lua-Änderungen öffnen und packen. Nach einem Importfehler oder Bearbeitungskonflikt ohne Datenverlust weiterarbeiten.
+- [ ] Getestete Kombinationen aus Betriebssystem und Factorio-Version, das Ergebnis des Starttests unter macOS und die visuell bearbeitbaren Prototypen dokumentieren.
+
 **Später**
+- Spielbalance über eine separate Patch-Mod mit einsehbarem Lua-Code anpassen.
 - Tests, die für [FactorioTest](https://mods.factorio.com/mod/factorio-test) geschrieben sind, aus dem Studio starten
 - eine Editor-Erweiterung (VS Code) auf derselben API
 

@@ -71,9 +71,6 @@ Gdzie projekt jest teraz i co dalej. Wersje to cele, a nie terminy; kolejność 
 - [ ] gotowy workflow GitHub Actions (`fmstudio init --ci`): sprawdzanie, pakowanie i test dymny przy każdym pushu
 - [ ] Budowanie: wybór profilu, dodatkowych modów i zapisu gry; historia uruchomień do porównania
 
-**Zestawy modów i balans (plan, bez wyznaczonej wersji)**
-- [ ] Zarządzanie gotowymi zestawami modów, wizualizacja zależności oraz powiązań technologii i receptur, a następnie zmiany balansu przez osobny mod z poprawkami. Najpierw profile i grafy tylko do odczytu.
-
 **0.6: grafika**
 - [ ] edytor sprite'ów w studiu: tworzenie i edycja ikon i sprite'ów oraz animacje (klatki, arkusz sprite'ów, podgląd na żywo) bez wychodzenia ze studia
 
@@ -83,7 +80,17 @@ Gdzie projekt jest teraz i co dalej. Wersje to cele, a nie terminy; kolejność 
 **0.8: światy**
 - [ ] edytor map: nowe planety i powierzchnie, biomy (jakie kafelki, dekoracje, surowce i wrogowie pojawiają się gdzie, przez autoplace i wyrażenia szumu) oraz ustawienia generowania mapy, z podglądem wygenerowanego terenu
 
+**0.9: Zestawy modów i ich zależności**
+- [ ] Zapisać profil z dokładnymi wersjami modów i odtworzyć zestaw w pustym katalogu roboczym.
+- [ ] Wyświetlić zależności modów. Dla przedmiotu sprawdzić, które receptury go wytwarzają, które technologie je odblokowują i które receptury go zużywają.
+
+**1.0: Kryteria wydania**
+- [ ] Na czystej instalacji przejść przez poradnik: utworzyć maszynę z recepturą, tłumaczeniem i grafiką, sprawdzić ją w Factorio i zbudować archiwum ZIP do wydania.
+- [ ] Otworzyć i spakować projekt ze Studio 0.4 z zachowaniem ręcznych zmian w Lua. Wznowić pracę po błędzie importu lub konflikcie z zewnętrznym edytorem bez utraty zmian.
+- [ ] Udokumentować sprawdzone kombinacje systemu i wersji Factorio, wynik próby uruchomienia na macOS oraz prototypy obsługiwane przez edytor wizualny.
+
 **Później**
+- Dostosowanie balansu przez osobny mod z dostępnym do wglądu kodem Lua.
 - uruchamianie testów napisanych dla [FactorioTest](https://mods.factorio.com/mod/factorio-test) bezpośrednio ze studia
 - rozszerzenie edytora (VS Code) na tym samym API
 

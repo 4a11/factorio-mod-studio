@@ -71,9 +71,6 @@ Dónde está el proyecto y qué viene después. Las versiones son objetivos, no 
 - [ ] un workflow de GitHub Actions listo (`fmstudio init --ci`): comprobar, empaquetar y hacer la prueba de humo en cada push
 - [ ] Compilación: elegir el perfil, mods adicionales y una partida guardada; un historial de ejecuciones para comparar
 
-**Conjuntos de mods y equilibrio (previsto, sin versión asignada)**
-- [ ] Gestionar conjuntos existentes de mods, visualizar dependencias y cadenas de tecnologías y recetas, y ajustar el equilibrio mediante un mod de parches separado. Primero, perfiles y gráficos de consulta.
-
 **0.6: gráficos**
 - [ ] un editor de sprites en el estudio: crear y editar iconos y sprites, y montar animaciones (fotogramas, hoja de sprites, vista previa en vivo) sin salir del estudio
 
@@ -83,7 +80,17 @@ Dónde está el proyecto y qué viene después. Las versiones son objetivos, no 
 **0.8: mundos**
 - [ ] un editor de mapas: nuevos planetas y superficies, biomas (qué casillas, decoraciones, recursos y enemigos aparecen y dónde, mediante autoplace y expresiones de ruido) y ajustes de generación del mapa, con una vista previa del terreno generado
 
+**0.9: Colecciones de mods y dependencias**
+- [ ] Guardar un perfil con las versiones exactas de los mods y restaurarlo en un espacio de trabajo vacío.
+- [ ] Consultar las dependencias de los mods. Para cada objeto, ver qué recetas lo producen, qué tecnologías las desbloquean y qué recetas lo consumen.
+
+**1.0: Criterios de lanzamiento**
+- [ ] En una instalación limpia, seguir la guía para crear una máquina con receta, traducción y gráficos, probarla en Factorio y generar el ZIP de distribución.
+- [ ] Abrir y empaquetar un proyecto de Studio 0.4 conservando los cambios manuales en Lua. Recuperarse de un fallo de importación o de un conflicto con un editor externo sin perder trabajo.
+- [ ] Documentar las combinaciones de sistema operativo y versión de Factorio probadas, el resultado del arranque en macOS y los prototipos que admite el editor visual.
+
 **Más adelante**
+- Ajustar el equilibrio mediante un mod de parches independiente con código Lua consultable.
 - ejecutar desde el estudio las pruebas escritas para [FactorioTest](https://mods.factorio.com/mod/factorio-test)
 - una extensión de editor (VS Code) sobre la misma API
 

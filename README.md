@@ -69,9 +69,6 @@ Where the project stands and what comes next. Versions are goals, not dates; the
 - [ ] a ready GitHub Actions workflow (`fmstudio init --ci`): validate, pack and smoke-test on every push
 - [ ] Build: choose the profile, extra mods and a save; a history of runs to compare
 
-**Mod collections and balance (planned, no release assigned)**
-- [ ] Manage existing third-party mod sets; visually explore mod dependencies and technology/recipe progression; apply balance changes through a separate, inspectable patch mod. Start with collection profiles and read-only graphs.
-
 **0.6: graphics**
 - [ ] a sprite editor in the studio: create and edit icons and sprites, and build animations (frames, sprite sheet, live preview) without leaving the studio
 
@@ -81,7 +78,17 @@ Where the project stands and what comes next. Versions are goals, not dates; the
 **0.8: worlds**
 - [ ] a map editor: new planets and surfaces, biomes (which tiles, decoratives, resources and enemies appear where, through autoplace and noise expressions) and map generation settings, with a preview of the generated terrain
 
+**0.9: Mod collections and their dependencies**
+- [ ] Save a profile with exact mod versions and restore it in a clean workspace.
+- [ ] Explore mod dependencies. For an item, see which recipes produce it, which technologies unlock them and which recipes consume it.
+
+**1.0: Release criteria**
+- [ ] Follow the guide on a clean installation to create a machine, add a recipe, translation and graphics, test it in Factorio and build the release ZIP.
+- [ ] Open and pack a 0.4 project with its manual Lua edits intact. Recover from an import failure or an external edit without losing work.
+- [ ] Document tested OS and Factorio combinations, including the outcome of a macOS launch test, and list the prototypes supported by the visual editor.
+
 **Later**
+- Adjust balance through a separate patch mod with inspectable Lua.
 - running tests written for [FactorioTest](https://mods.factorio.com/mod/factorio-test) from the studio
 - an editor extension (VS Code) on top of the same API
 

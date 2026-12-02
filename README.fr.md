@@ -71,9 +71,6 @@ Où en est le projet et ce qui vient ensuite. Les versions sont des objectifs, p
 - [ ] un workflow GitHub Actions prêt à l'emploi (`fmstudio init --ci`) : vérifier, empaqueter et tester à chaque push
 - [ ] Compilation : choisir le profil, des mods supplémentaires et une sauvegarde ; un historique des lancements à comparer
 
-**Collections de mods et équilibrage (prévu, sans version cible)**
-- [ ] Gérer des ensembles de mods existants, visualiser les dépendances et les liens entre technologies et recettes, puis ajuster les valeurs via un mod de correctifs séparé. D’abord, profils et graphes en lecture seule.
-
 **0.6 : graphismes**
 - [ ] un éditeur de sprites dans le studio : créer et modifier des icônes et des sprites, et monter des animations (images, feuille de sprites, aperçu en direct) sans quitter le studio
 
@@ -83,7 +80,17 @@ Où en est le projet et ce qui vient ensuite. Les versions sont des objectifs, p
 **0.8 : mondes**
 - [ ] un éditeur de cartes : nouvelles planètes et surfaces, biomes (quelles tuiles, décorations, ressources et ennemis apparaissent et où, via autoplace et expressions de bruit) et paramètres de génération de carte, avec un aperçu du terrain généré
 
+**0.9 : Collections de mods et dépendances**
+- [ ] Enregistrer un profil avec les versions exactes des mods et le restaurer dans un espace de travail vierge.
+- [ ] Afficher les dépendances des mods. Pour un objet, retrouver les recettes qui le produisent, les technologies qui les débloquent et les recettes qui le consomment.
+
+**1.0 : Critères de sortie**
+- [ ] Sur une installation neuve, suivre le guide pour créer une machine avec sa recette, sa traduction et ses graphismes, la tester dans Factorio et générer le ZIP de distribution.
+- [ ] Ouvrir et empaqueter un projet de Studio 0.4 en conservant les modifications manuelles du Lua. Reprendre sans perte après un échec d’importation ou un conflit avec un éditeur externe.
+- [ ] Documenter les combinaisons de systèmes et de versions de Factorio testées, le résultat du test de lancement sur macOS et les prototypes modifiables visuellement.
+
 **Plus tard**
+- Ajuster l’équilibrage avec un mod correctif distinct dont le code Lua est consultable.
 - lancer depuis le studio les tests écrits pour [FactorioTest](https://mods.factorio.com/mod/factorio-test)
 - une extension d'éditeur (VS Code) sur la même API
 
