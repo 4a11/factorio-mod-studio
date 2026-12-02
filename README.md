@@ -60,7 +60,7 @@ Where the project stands and what comes next. Versions are goals, not dates; the
 - [ ] First: verify saving, external changes, and Undo/Redo. Then add Ctrl+Space for one installed Factorio API version, followed by hover and parameter hints. [Editor implementation plan (Russian)](docs/editor-plan.md)
 - [x] Dependency status for the default profile is in place (PR #2). The full dependency graph belongs to the mod collections plan.
 - [ ] Safe quick fixes: correct path casing only when there is one match, then add missing locale keys.
-- [ ] If time allows: show base-game and dependency icons in the existing recipe view.
+- [x] Show base-game and dependency icons in the recipe view.
 
 After 0.4: show recipe unlocks and uses first, then edit recipes and technologies through a patch mod. [→](docs/modpack-plan.md)
 

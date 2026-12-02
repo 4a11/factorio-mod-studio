@@ -62,7 +62,7 @@ Où en est le projet et ce qui vient ensuite. Les versions sont des objectifs, p
 - [ ] Vérifier d’abord l’enregistrement, les modifications externes et l’annulation/rétablissement. Ensuite, Ctrl+Espace pour une version installée de l’API Factorio, puis l’aide au survol et aux paramètres. [Plan de développement de l’éditeur (russe)](docs/editor-plan.md)
 - [x] L’état des dépendances du profil par défaut est disponible (PR #2). Le graphe complet relève du plan des collections.
 - [ ] Corrections sûres : d’abord la casse des chemins avec une seule correspondance, puis les clés de traduction manquantes.
-- [ ] Facultatif : icônes du jeu de base et des dépendances dans la vue des recettes.
+- [x] Icônes du jeu de base et des dépendances dans la vue des recettes.
 
 Après 0.4 : afficher les déblocages et usages des recettes, puis modifier recettes et technologies par un mod de correctifs. [→](docs/modpack-plan.md)
 

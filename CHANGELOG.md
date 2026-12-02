@@ -5,7 +5,13 @@ versions are the tags on GitHub, and the same `fmstudio` versions are on [NuGet]
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
+The Lua editor now offers Factorio API completion and event help in `control.lua`. Problems can apply undoable fixes,
+and recipe previews show icons from the installed game and resolved dependencies.
+
 ### Added
+- Recipes in Prototypes show ingredient and result icons from the mod, the installed game and resolved dependencies.
 - Inline help in control.lua displays installed Factorio event descriptions and highlights the current script.on_event parameter.
 - Problems offers undoable edits for unambiguous asset path casing and missing keys in a mod’s default locale.
 - A conveyor animation while a mod opens in the studio, with a static illustration when reduced motion is enabled.
@@ -292,7 +298,8 @@ The first release.
   tool on NuGet.
 - README translations of the introduction in the 7 other interface languages.
 
-[Unreleased]: https://github.com/4a11/factorio-mod-studio/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/4a11/factorio-mod-studio/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/4a11/factorio-mod-studio/compare/v0.3.4...v0.4.0
 [0.3.4]: https://github.com/4a11/factorio-mod-studio/compare/v0.3.2...v0.3.4
 [0.3.2]: https://github.com/4a11/factorio-mod-studio/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/4a11/factorio-mod-studio/compare/v0.3.0...v0.3.1

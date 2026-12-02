@@ -1180,6 +1180,9 @@ button.proto-chip:disabled { opacity: .45; cursor: default; }
 /* What a recipe crafts, under its name: ingredients → results · category · time */
 .proto-recipe { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
 .proto-item { font-family: var(--mono); font-size: 11px; padding: 0 7px; }
+.proto-item-icon { width: 16px; height: 16px; flex: none; }
+/* The full-size Factorio icon is at the top left of an image with packed mipmaps. */
+.proto-item-icon, .proto-recipe-thumb { object-fit: cover; object-position: left top; }
 .proto-arrow { color: var(--muted); }
 .proto-type { display: block; flex: none; min-width: 0; max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; padding: 0 7px; color: var(--muted); }
 .proto-type-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }

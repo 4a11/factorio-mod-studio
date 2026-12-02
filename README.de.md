@@ -62,7 +62,7 @@ also [eröffnen Sie ein Issue](https://github.com/4a11/factorio-mod-studio/issue
 - [ ] Zuerst Speichern, externe Änderungen und Rückgängig/Wiederholen prüfen. Danach Strg+Leertaste für eine installierte Factorio-API-Version, gefolgt von Kurzinfos und Parameterhilfe. [Entwicklungsplan für den Editor (Russisch)](docs/editor-plan.md)
 - [x] Abhängigkeitsstatus für das Standardprofil ist verfügbar (PR #2). Der vollständige Graph gehört zum Sammlungsplan.
 - [ ] Sichere Schnellkorrekturen: zuerst eindeutige Groß-/Kleinschreibung von Pfaden, dann fehlende Lokalisierungsschlüssel.
-- [ ] Optional: Symbole aus dem Basisspiel und Abhängigkeiten in der Rezeptansicht.
+- [x] Symbole aus dem Basisspiel und aus Abhängigkeiten in der Rezeptansicht.
 
 Nach 0.4: zuerst Freischaltung und Verwendung von Rezepten anzeigen, danach Rezepte und Technologien per Patch-Mod bearbeiten. [→](docs/modpack-plan.md)
 

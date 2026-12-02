@@ -109,6 +109,9 @@ public static class UiServer
         [".ogg"] = "audio/ogg", [".wav"] = "audio/wav", [".mp3"] = "audio/mpeg", [".flac"] = "audio/flac"
     };
 
+    internal static bool IsPreviewImage(string path) =>
+        BinaryTypes.TryGetValue(Path.GetExtension(path), out var contentType) && contentType.StartsWith("image/", StringComparison.Ordinal);
+
     public static async Task<RunningUi> StartAsync(ProjectContext context, UiOptions options, CancellationToken cancellationToken = default)
     {
         var workspace = options.WorkspaceDirectory ?? context.WorkspaceDirectory;
@@ -310,6 +313,7 @@ public static class UiServer
                         }).ToList()
                     };
                 }
+                overview = RecipeIcons.AddTo(catalog, entry, overview, jobs);
                 // Readiness depends on dist/ and file times, so it is computed per request and never cached.
                 return Results.Ok(overview with { Readiness = ReleaseReadiness.Evaluate(catalog.Materialize(entry), overview, jobs.DistDirectory) });
             }
