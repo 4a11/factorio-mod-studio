@@ -24,23 +24,43 @@ It is not trying to be a general-purpose editor or a replacement for VS Code and
 
 A feature request is most convincing when it describes the mod you were making and what got in your way.
 
-## Setting up
+## Your first pull request
 
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and, for the browser-side tests, Node 18 or newer.
+1. Pick a [good first issue](https://github.com/4a11/factorio-mod-studio/labels/good%20first%20issue).
+   Check the [board](https://github.com/users/4a11/projects/2) and comments for work already in progress.
+   Comment with your plan. For a test report, posting the results on the issue may be enough.
+2. Read [AGENTS.md](AGENTS.md) and [the architecture guide](ARCHITECTURE.md).
+   Follow [development setup](docs/DEVELOPMENT.md) for .NET 10 and Node.js 22 or use the Dev Container.
+3. [Fork the repository](https://github.com/4a11/factorio-mod-studio/fork).
+   Replace YOUR-USERNAME below with your GitHub login. Pick a short branch name describing the change.
 
 ```sh
-git clone https://github.com/4a11/factorio-mod-studio.git
+git clone https://github.com/YOUR-USERNAME/factorio-mod-studio.git
 cd factorio-mod-studio
+git remote add upstream https://github.com/4a11/factorio-mod-studio.git
+git fetch upstream
+git switch -c docs/example-guide upstream/main
 dotnet build
-dotnet test
-node --test tests/js/*.test.mjs
+dotnet run --project src/FactorioModStudio.Cli -- validate examples/hello-mod
 ```
 
-Run the studio from source with `dotnet run --project src/FactorioModStudio.Cli -- ui` (the browser UI) or
-`dotnet run --project src/FactorioModStudio.Desktop` (the desktop window).
+4. Make a focused change. Follow the [testing guide](docs/TESTING.md) and the checklist below.
+   Review the diff, stage only the intended files and push to your fork. For example, for a new guide:
 
-If `fmstudio ui` is running it locks the CLI's build output; build the tests elsewhere with
-`dotnet test --artifacts-path <folder>` and set `FMS_REPO_ROOT=<repository>` so the tests can find the repository.
+```sh
+git status --short
+git add examples/hello-mod/README.md
+git diff --cached --check
+git diff --cached
+git commit -m "Explain how to validate the example mod"
+git push -u origin HEAD
+```
+
+5. Choose **Compare & pull request** on GitHub. Target `4a11/factorio-mod-studio:main`.
+   Fill in the template, link the issue and explain how you tested. Use a draft for early feedback.
+6. Read both CI jobs. Push follow-up commits to the same branch and reply to review comments.
+   If your branch needs the latest changes, run `git fetch upstream` and `git merge upstream/main`
+   on your topic branch, resolve conflicts, rerun checks and push again.
 
 ## How the code is organised
 

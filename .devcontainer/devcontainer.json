@@ -1,0 +1,19 @@
+{
+  "name": "Factorio Mod Studio",
+  "image": "mcr.microsoft.com/devcontainers/dotnet:10.0",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22"
+    }
+  },
+  "forwardPorts": [
+    5757
+  ],
+  "portsAttributes": {
+    "5757": {
+      "label": "Factorio Mod Studio",
+      "onAutoForward": "notify"
+    }
+  },
+  "postCreateCommand": "dotnet restore FactorioModStudio.sln"
+}

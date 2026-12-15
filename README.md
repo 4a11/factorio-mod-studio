@@ -763,6 +763,15 @@ English README is the reference.
 - run: fmstudio smoke --factorio /path/to/headless/factorio --ticks 600
 ```
 
+## Contributing
+
+Pick a [first issue](https://github.com/4a11/factorio-mod-studio/labels/good%20first%20issue)
+or browse the [contributor board](https://github.com/users/4a11/projects/2).
+The [first PR guide](CONTRIBUTING.md#your-first-pull-request) covers forks and review.
+You can help with translations, accessibility and platform reports without writing code.
+
+[Contributor rules](AGENTS.md) · [Architecture](ARCHITECTURE.md) · [Development setup](docs/DEVELOPMENT.md) · [Testing](docs/TESTING.md)
+
 ## Development
 
 ```sh
