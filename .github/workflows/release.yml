@@ -46,11 +46,11 @@ jobs:
           - { rid: osx-arm64, os: macos-latest }
     runs-on: ${{ startsWith(matrix.rid, 'osx-') && (inputs.macos_runner || matrix.os) || matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
 
@@ -107,7 +107,7 @@ jobs:
         if: matrix.rid == 'linux-x64'
         run: dotnet pack src/FactorioModStudio.Cli -c Release -o dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.rid }}
           path: dist/*
@@ -120,14 +120,14 @@ jobs:
       id-token: write   # NuGet Trusted Publishing exchanges the workflow's identity for a short-lived key
     steps:
       # Before the download: checkout cleans the folder.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
           sparse-checkout: |
             CHANGELOG.md
             .github
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
