@@ -8,6 +8,7 @@ import { pageUrl } from '../../lib/urls';
 import { inline, escapeHtml } from '../../lib/markdown';
 import { site } from '../../data/site';
 import { screenshots } from '../../data/screenshots';
+import releasePreview from '../../assets/screenshots/prepare-release.png';
 
 export const getStaticPaths = langPaths;
 
@@ -38,10 +39,15 @@ const groups = page.groups.map((group) => ({
   })),
 }));
 
-const commands = ['validate', 'pack', 'smoke', 'run'] as const;
+const commands = [
+  ['validate', 'validate'],
+  ['bump', 'bump patch --notes "Update recipe" --dry-run'],
+  ['smoke', 'smoke --pack --json'],
+  ['run', 'run'],
+] as const;
 // A comment line above each command, so that the block stays readable on a narrow screen.
 const cliHtml = commands
-  .map((command) => `<span class="comment"># ${escapeHtml(page.cli.comments[command])}</span>\nfmstudio ${command}`)
+  .map(([key, command]) => `<span class="comment"># ${escapeHtml(page.cli.comments[key])}</span>\nfmstudio ${escapeHtml(command)}`)
   .join('\n\n');
 ---
 
@@ -73,6 +79,25 @@ const cliHtml = commands
             <p class="lead">{group.lead}</p>
           </div>
 
+          {group.id === 'ship' && (
+            <article class="feature" id="prepare-release">
+              <div class="feature-text">
+                <p class="number">{page.releasePreview.label}</p>
+                <h3>{page.releasePreview.heading}</h3>
+                <p class="purpose">{page.releasePreview.text}</p>
+              </div>
+              <div class="feature-shot">
+                <Screenshot
+                  src={releasePreview}
+                  alt={page.releasePreview.shot}
+                  label={page.releasePreview.label}
+                  enlarge={t.lightbox.enlarge}
+                  width={760}
+                  sizes="(max-width: 66rem) 100vw, 46rem"
+                />
+              </div>
+            </article>
+          )}
           {group.tabs.map((tab, tabIndex) => (
             <article class:list={['feature', { 'feature--flip': tabIndex % 2 === 1 }]} id={tab.id}>
               <div class="feature-text">

@@ -14,13 +14,16 @@ interface Props {
   /** The rendered width in CSS pixels at its largest, and the `sizes` attribute. */
   width?: number;
   sizes?: string;
+  /** Keep small text and thin lines lossless on large screenshots. */
+  format?: 'webp' | 'png';
   /** For the first image of a page: load it at once. */
   eager?: boolean;
 }
 
-const { src, alt, label, enlarge, width = 640, sizes = '(max-width: 44rem) 100vw, 40rem', eager = false } = Astro.props;
-const full = await getImage({ src, format: 'webp', quality: 90 });
-const widths = [480, 640, 960, 1280, 1920, 2560].filter((w) => w <= src.width);
+const { src, alt, label, enlarge, width = 640, sizes = '(max-width: 44rem) 100vw, 40rem', eager = false, format = 'webp' } = Astro.props;
+const full = format === 'png' ? src : await getImage({ src, format, quality: 90 });
+const widths = [480, 640, 960, 1200, 1600, 1920, 2560].filter((w) => w < src.width);
+widths.push(src.width);
 ---
 
 <figure class="shot">
@@ -35,8 +38,8 @@ const widths = [480, 640, 960, 1280, 1920, 2560].filter((w) => w <= src.width);
       width={width}
       widths={widths}
       sizes={sizes}
-      format="webp"
-      quality={85}
+      format={format}
+      quality={format === 'webp' ? 85 : undefined}
       loading={eager ? 'eager' : 'lazy'}
       fetchpriority={eager ? 'high' : undefined}
     />

@@ -13,15 +13,30 @@ comandos o en tu navegador. Todo funciona en tu equipo, junto a tu editor de có
 >
 > Esta es una traducción de la parte introductoria. La documentación completa está [en inglés](README.md#documentation); en caso de discrepancia, prevalece el README en inglés.
 
-![The Overview tab: release readiness, counts and the prototypes a mod changes](docs/images/overview.png)
+En **0.5** puedes revisar la versión y el registro de cambios y probar el ZIP en un perfil aislado de Factorio. Studio vuelve a comprobar el archivo antes de subirlo.
 
-| Files | Localization |
-| --- | --- |
-| ![The Files tab: the file tree with entry points and unused files](docs/images/files.png) | ![The Localization tab: progress per language and the side-by-side editor](docs/images/localization.png) |
+![Prueba satisfactoria del ZIP de Copper Workshop en Factorio](docs/images/build.png)
 
-| Prototypes | Resources |
+<details>
+<summary>Ver Copper Workshop en Studio 0.5</summary>
+
+| Propiedades del horno | Fichas de recetas |
 | --- | --- |
-| ![The Prototypes tab: everything the mod defines, by type, with icons and where it is defined](docs/images/prototypes.png) | ![The Resources tab: graphics and sounds by folder, with previews and the prototypes that use them](docs/images/resources.png) |
+| ![Propiedades del horno](docs/images/blocks.png) | ![Fichas de recetas](docs/images/prototypes.png) |
+
+| Editor de Lua | Gráficos e iconos |
+| --- | --- |
+| ![Editor de Lua](docs/images/files.png) | ![Gráficos e iconos](docs/images/resources.png) |
+
+| Traducción del inglés al ruso | Errores de rutas y módulos |
+| --- | --- |
+| ![Traducción del inglés al ruso](docs/images/localization.png) | ![Errores de rutas y módulos](docs/images/problems.png) |
+
+| Lista de comprobaciones | Vista previa de la versión y los cambios |
+| --- | --- |
+| ![Lista de comprobaciones](docs/images/overview.png) | ![Vista previa de la versión y los cambios](docs/images/prepare-release.png) |
+
+</details>
 
 ## Qué hace
 

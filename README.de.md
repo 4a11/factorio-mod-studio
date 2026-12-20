@@ -13,15 +13,30 @@ Programmfenster, auf der Kommandozeile oder im Browser. Alles läuft auf Ihrem R
 >
 > Dies ist eine Übersetzung des einleitenden Teils. Die ausführliche Dokumentation gibt es [auf Englisch](README.md#documentation); bei Abweichungen gilt das englische README.
 
-![The Overview tab: release readiness, counts and the prototypes a mod changes](docs/images/overview.png)
+In **0.5** kannst du Änderungen an Version und Changelog vorab ansehen und das ZIP in einem eigenen Factorio-Profil testen. Vor dem Hochladen prüft Studio das Archiv erneut.
 
-| Files | Localization |
-| --- | --- |
-| ![The Files tab: the file tree with entry points and unused files](docs/images/files.png) | ![The Localization tab: progress per language and the side-by-side editor](docs/images/localization.png) |
+![Erfolgreicher Test des ZIP-Archivs von Copper Workshop in Factorio](docs/images/build.png)
 
-| Prototypes | Resources |
+<details>
+<summary>Copper Workshop in Studio 0.5 ansehen</summary>
+
+| Ofeneigenschaften | Rezeptkarten |
 | --- | --- |
-| ![The Prototypes tab: everything the mod defines, by type, with icons and where it is defined](docs/images/prototypes.png) | ![The Resources tab: graphics and sounds by folder, with previews and the prototypes that use them](docs/images/resources.png) |
+| ![Ofeneigenschaften](docs/images/blocks.png) | ![Rezeptkarten](docs/images/prototypes.png) |
+
+| Lua-Editor | Grafiken und Symbole |
+| --- | --- |
+| ![Lua-Editor](docs/images/files.png) | ![Grafiken und Symbole](docs/images/resources.png) |
+
+| Englisch und Russisch im Vergleich | Pfad- und Modulfehler |
+| --- | --- |
+| ![Englisch und Russisch im Vergleich](docs/images/localization.png) | ![Pfad- und Modulfehler](docs/images/problems.png) |
+
+| Checkliste zur Veröffentlichung | Vorschau auf Version und Changelog |
+| --- | --- |
+| ![Checkliste zur Veröffentlichung](docs/images/overview.png) | ![Vorschau auf Version und Changelog](docs/images/prepare-release.png) |
+
+</details>
 
 ## Was es kann
 

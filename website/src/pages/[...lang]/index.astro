@@ -51,7 +51,8 @@ const communityLinks: Record<string, string> = { repo: site.repo, issues: site.i
           label={heroFeature.name}
           enlarge={t.lightbox.enlarge}
           width={1200}
-          sizes="(max-width: 80rem) 100vw, 75rem"
+          format="png"
+          sizes="(max-width: 44rem) 155vw, (max-width: 80rem) 100vw, 75rem"
           eager
         />
       </div>
@@ -524,7 +525,7 @@ const communityLinks: Record<string, string> = { repo: site.repo, issues: site.i
       margin: var(--space-2) 0 0;
     }
 
-    /* A whole desktop window is unreadable at phone width: show the part with the block editor, enlarged. */
+    /* The 5:3 image fills a square on phones, so sizes includes the width cropped by object-fit. */
     .hero-shot :global(img) {
       aspect-ratio: 1;
       object-fit: cover;

@@ -6,20 +6,34 @@
 translate it, pack a clean release and test-run it with an isolated set of mods: in a desktop window of its own, from the
 command line or in your browser. It runs entirely on your machine and works next to your usual code editor.
 
-> **Early version ([0.5.0](CHANGELOG.md#050)).** The logic is covered by tests; `smoke` is checked against Factorio 1.1, 2.0 and 2.1 on Linux (CI), `run` with 2.1
-> on Windows. macOS has not been tried yet. Feedback and bug reports are very welcome.
-> The desktop app works on Windows and Linux (tried on Fedora 45 with KDE Plasma); for macOS it is built but not tried yet.
+> **Early version ([0.5.0](CHANGELOG.md#050)).** CI runs `smoke` against Factorio 1.1, 2.0 and 2.1 on Linux. We also tested `run` with Factorio 2.1 on Windows.
+> We tested the desktop app on Windows and Linux (Fedora 45 with KDE Plasma). The macOS build is still untested. Feedback and bug reports are welcome.
 > Unofficial community project, not affiliated with Wube Software. "Factorio" is a trademark of Wube Software Ltd.
 
-![The Overview tab: release readiness, counts and the prototypes a mod changes](docs/images/overview.png)
+In **0.5**, preview version and changelog edits, then run **Test ZIP** in an isolated Factorio profile. Studio checks the archive again before upload.
 
-| Files | Localization |
-| --- | --- |
-| ![The Files tab: the file tree with entry points and unused files](docs/images/files.png) | ![The Localization tab: progress per language and the side-by-side editor](docs/images/localization.png) |
+![Build shows the Copper Workshop ZIP passing its Factorio smoke test](docs/images/build.png)
 
-| Prototypes | Resources |
+<details>
+<summary>Explore Copper Workshop in Studio 0.5</summary>
+
+| Furnace properties | Recipe cards |
 | --- | --- |
-| ![The Prototypes tab: everything the mod defines, by type, with icons and where it is defined](docs/images/prototypes.png) | ![The Resources tab: graphics and sounds by folder, with previews and the prototypes that use them](docs/images/resources.png) |
+| ![Furnace properties](docs/images/blocks.png) | ![Recipe cards](docs/images/prototypes.png) |
+
+| Lua editor | Graphics and icons |
+| --- | --- |
+| ![Lua editor](docs/images/files.png) | ![Graphics and icons](docs/images/resources.png) |
+
+| English and Russian translations | File and module errors |
+| --- | --- |
+| ![English and Russian translations](docs/images/localization.png) | ![File and module errors](docs/images/problems.png) |
+
+| Release checklist | Version and changelog preview |
+| --- | --- |
+| ![Release checklist](docs/images/overview.png) | ![Version and changelog preview](docs/images/prepare-release.png) |
+
+</details>
 
 ## What it does
 
@@ -29,8 +43,8 @@ command line or in your browser. It runs entirely on your machine and works next
 - **See inside any mod.** The studio, in a window of its own or in the browser, with the file tree, a Lua editor with live checks, the prototypes and recipes the mod defines, its graphics and sounds, and the files nothing uses.
 - **Bring mods in safely.** Add a mod or a whole folder of mods, such as Factorio's own `mods` folder: everything is checked before anything is copied.
 - **Translate comfortably.** Side-by-side editor with progress per language, placeholder checks and suggestions from your own earlier translations.
-- **Ship a clean release.** `NAME_VERSION.zip` with the right folder layout, built only when the mod validates.
-- **Test without touching your game.** Run Factorio or a headless smoke test with an isolated mod set per profile; your normal mods folder is never touched. Works in CI.
+- **Prepare a release.** Preview the version and changelog, test the packaged ZIP, then review a new Mod Portal listing or an update.
+- **Compare test runs.** Choose extra mods and a save for an isolated profile, then compare errors, dependencies and run times in the local history.
 - **Read logs faster.** A Factorio log condensed to its errors and warnings, merged duplicates, with the file and line and a hint.
 
 ## Roadmap
@@ -602,9 +616,9 @@ in `info.json` and the changed section. **Apply to project** saves the edits loc
 If either file changed since you opened the dialog, copy your notes and reopen it. Validation, packing and publishing
 remain separate steps.
 
-![The Build tab: the Factorio to use, smoke-test settings, the output of a run and recent jobs](docs/images/build.png)
+![Prepare release previews the patch version and changelog before writing either file](docs/images/prepare-release.png)
 
-The *Build* tab of a mod runs the same operations as the CLI and streams the output while they work:
+These five actions in *Build* have direct CLI equivalents. Studio shows the output as each job runs.
 
 | Button | Same as | Notes |
 | --- | --- | --- |

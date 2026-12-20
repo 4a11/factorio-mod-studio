@@ -13,15 +13,30 @@ ou dans votre navigateur. Tout tourne sur votre machine, à côté de votre édi
 >
 > Ceci est une traduction de la partie d'introduction. La documentation complète est [en anglais](README.md#documentation) ; en cas de divergence, le README anglais fait foi.
 
-![The Overview tab: release readiness, counts and the prototypes a mod changes](docs/images/overview.png)
+Dans la version **0.5**, vérifiez la version et le journal des modifications, puis testez le ZIP dans un profil Factorio isolé. Studio vérifie à nouveau l’archive avant son envoi.
 
-| Files | Localization |
-| --- | --- |
-| ![The Files tab: the file tree with entry points and unused files](docs/images/files.png) | ![The Localization tab: progress per language and the side-by-side editor](docs/images/localization.png) |
+![Test réussi du ZIP de Copper Workshop dans Factorio](docs/images/build.png)
 
-| Prototypes | Resources |
+<details>
+<summary>Découvrir Copper Workshop dans Studio 0.5</summary>
+
+| Propriétés du four | Fiches des recettes |
 | --- | --- |
-| ![The Prototypes tab: everything the mod defines, by type, with icons and where it is defined](docs/images/prototypes.png) | ![The Resources tab: graphics and sounds by folder, with previews and the prototypes that use them](docs/images/resources.png) |
+| ![Propriétés du four](docs/images/blocks.png) | ![Fiches des recettes](docs/images/prototypes.png) |
+
+| Éditeur Lua | Graphismes et icônes |
+| --- | --- |
+| ![Éditeur Lua](docs/images/files.png) | ![Graphismes et icônes](docs/images/resources.png) |
+
+| Traduction de l’anglais vers le russe | Erreurs de chemins et de modules |
+| --- | --- |
+| ![Traduction de l’anglais vers le russe](docs/images/localization.png) | ![Erreurs de chemins et de modules](docs/images/problems.png) |
+
+| Contrôles avant publication | Aperçu de la version et des modifications |
+| --- | --- |
+| ![Contrôles avant publication](docs/images/overview.png) | ![Aperçu de la version et des modifications](docs/images/prepare-release.png) |
+
+</details>
 
 ## Ce qu'il fait
 
