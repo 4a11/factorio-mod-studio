@@ -36,7 +36,16 @@ public sealed record UiOptions(
     StudioUpdates? Updates = null,
     Action? Restart = null,
     string? PlayerDataFile = null,
-    string? FactorioAccountFile = null);
+    string? FactorioAccountFile = null)
+{
+    internal HttpClient? PortalClient { get; init; }
+    internal Func<string, HttpClient>? UploadSimulator { get; init; }
+    internal ICancellableProcessRunner? JobRunner { get; init; }
+    internal string? HistoryRoot { get; init; }
+    // An automatically selected executable is only a browsing hint and may be removed during the session.
+    internal bool ExplicitFactorio { get; init; }
+    internal bool Desktop { get; init; }
+}
 
 public sealed class RunningUi : IAsyncDisposable
 {
@@ -84,16 +93,17 @@ public static class UiServer
     /// <summary>Plain ES modules (and the classic theme-init.js) served next to app.js; one embedded resource each.</summary>
     private static readonly string[] StaticScripts =
     [
-        "lua-highlight.js", "locale-placeholders.js", "locale-view.js", "build-view.js", "i18n.js",
+        "new-mod-logic.js", "upload-view.js", "upload-logic.js", "recovery-view.js",
+        "lua-highlight.js", "locale-placeholders.js", "locale-logic.js", "locale-view.js", "build-logic.js", "build-view.js", "launch-view.js", "history-view.js", "history-logic.js", "release-view.js", "release-logic.js", "i18n.js",
         "theme-init.js", "theme.js", "ui-state.js", "palette-logic.js", "palette.js", "editor-tabs.js", "lua-completion.js", "editor-quick-fix.js",
-        "bottom-panel.js", "search-panel.js", "action-bar.js", "files-logic.js", "files-view.js", "problems-logic.js", "problems-view.js", "colour-logic.js", "colour-field.js", "prototypes-view.js", "resources-view.js",
-        "import-logic.js", "content-dialog.js", "update-logic.js", "update-view.js", "mod-menu.js", "game-data-view.js", "block-props.js", "blocks-view.js"
+        "bottom-panel.js", "search-panel.js", "action-bar.js", "overview-logic.js", "files-logic.js", "files-view.js", "problems-logic.js", "problems-view.js", "colour-logic.js", "colour-field.js", "prototypes-logic.js", "prototypes-view.js", "resources-logic.js", "resources-view.js",
+        "import-logic.js", "content-dialog.js", "update-logic.js", "update-view.js", "mod-menu.js", "game-data-view.js", "block-props.js", "blocks-logic.js", "blocks-view.js"
     ];
 
     private const string ContentSecurityPolicy =
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-    private const long MaxTextFileBytes = 2 * 1024 * 1024;
+    internal const long MaxTextFileBytes = 2 * 1024 * 1024;
     private const string TokenHeader = "X-FMS-Token";
 
     internal static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -125,7 +135,10 @@ public static class UiServer
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
         var feed = new ChangeFeed();
         var watcher = new WorkspaceWatcher(catalog, feed);
-        var jobs = new BuildJobs(context, catalog);
+        var jobs = new BuildJobs(context, catalog, options.JobRunner, options.HistoryRoot)
+        {
+            SessionExecutable = options.ExplicitFactorio ? options.FactorioExecutable : null
+        };
 
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls($"http://127.0.0.1:{options.Port}");
@@ -139,9 +152,20 @@ public static class UiServer
 
         var app = builder.Build();
         MapSecurity(app, token);
-        MapStaticAssets(app, token);
+        MapStaticAssets(app, token, options.Desktop);
         MapApi(app, context, catalog, feed, watcher, jobs);
-        BuildApi.Map(app, catalog, jobs);
+        // Use the same token and origin checks as workspace actions before making an outbound request.
+        app.MapPost("/api/portal/check-id", async (HttpContext http, string? name) =>
+        {
+            try
+            {
+                var status = await ModPortal.CheckIdAsync(options.PortalClient ?? PortalClient.Value, name ?? "", http.RequestAborted);
+                return Results.Ok(new { status });
+            }
+            catch (ScaffoldException ex) { return Error(StatusCodes.Status400BadRequest, ex.Message); }
+        });
+        BuildApi.Map(app, catalog, jobs, options);
+        UploadApi.Map(app, catalog, jobs, options.PortalClient ?? PortalClient.Value, options.UploadSimulator);
         BlocksApi.Map(app, catalog, jobs, context);
         FilesApi.Map(app, catalog, context, options.FileManager);
         FactorioSettingsApi.Map(app, jobs, token);
@@ -166,6 +190,12 @@ public static class UiServer
     }
 
     /// <summary>One HTTP client for every install: Factorio's updater and its download servers.</summary>
+    private static readonly Lazy<HttpClient> PortalClient = new(() =>
+        new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+        {
+            MaxResponseContentBufferSize = 2 * 1024 * 1024
+        });
+
     private static readonly Lazy<HttpClient> DownloadClient = new(() =>
     {
         var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan }; // the downloads have their own cancellation
@@ -214,7 +244,7 @@ public static class UiServer
         });
     }
 
-    private static void MapStaticAssets(WebApplication app, string token)
+    private static void MapStaticAssets(WebApplication app, string token, bool desktop)
     {
         var assembly = typeof(UiServer).Assembly;
 
@@ -245,7 +275,9 @@ public static class UiServer
 
         app.MapGet("/", () =>
         {
-            var html = Encoding.UTF8.GetString(Load("index.html")).Replace("{{FMS_TOKEN}}", token, StringComparison.Ordinal);
+            var manager = !desktop ? "" : OperatingSystem.IsWindows() ? "explorer" : OperatingSystem.IsMacOS() ? "finder" : "folder";
+            var html = Encoding.UTF8.GetString(Load("index.html")).Replace("{{FMS_TOKEN}}", token, StringComparison.Ordinal)
+                .Replace("{{FMS_ARCHIVE_MANAGER}}", manager, StringComparison.Ordinal);
             return Results.Text(html, "text/html; charset=utf-8");
         });
         app.MapGet("/app.js", () => Results.Bytes(Load("app.js"), "text/javascript; charset=utf-8"));
@@ -290,14 +322,14 @@ public static class UiServer
 
         app.MapGet("/api/mods", () => catalog.List().Select(e => new { e.Id, e.Name, e.Version, e.Source, e.Kind, e.Editable, e.Title, e.Thumbnail }));
 
-        app.MapGet("/api/mods/{id}", (string id) =>
+        app.MapGet("/api/mods/{id}", (string id, bool? includeFolders, bool? prototypeDetails) =>
         {
             var entry = catalog.Find(id);
             if (entry is null) return Error(StatusCodes.Status404NotFound, "Unknown mod.");
 
             try
             {
-                var overview = catalog.Overview(entry);
+                var overview = catalog.Overview(entry, includeFolders == true, prototypeDetails == true);
                 if (entry.Editable && overview.Info is not null)
                 {
                     var (dependencyContext, _, profileConfig) = jobs.ContextFor(entry, overview.Info.FactorioVersion);
@@ -330,6 +362,8 @@ public static class UiServer
             return api is null ? Results.NoContent() : Results.Ok(api);
         });
 
+        var textCommit = new object();
+        ReleaseApi.Map(app, catalog, jobs, textCommit);
         app.MapGet("/api/mods/{id}/file", (HttpContext http, string id, string path) =>
         {
             var entry = catalog.Find(id);
@@ -350,9 +384,13 @@ public static class UiServer
             if (!TextExtensions.Contains(ext)) return Error(StatusCodes.Status415UnsupportedMediaType, "This file type cannot be previewed.");
             if (new FileInfo(full).Length > MaxTextFileBytes) return Error(StatusCodes.Status413PayloadTooLarge, "File is too large to preview.");
 
-            http.Response.Headers.ETag = ETagOf(full);
+            // Decode the same snapshot used for the validator, including any BOM in the hash.
+            var bytes = File.ReadAllBytes(full);
+            http.Response.Headers.ETag = TextTag(bytes);
             http.Response.Headers.CacheControl = "no-store";
-            return Results.Text(File.ReadAllText(full), "text/plain; charset=utf-8");
+            if (!System.Text.Unicode.Utf8.IsValid(bytes)) http.Response.Headers["X-FMS-Read-Only"] = "encoding";
+            using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            return Results.Text(reader.ReadToEnd(), "text/plain; charset=utf-8");
         });
 
         app.MapPut("/api/mods/{id}/file", async (HttpContext http, string id, string path) =>
@@ -364,7 +402,12 @@ public static class UiServer
 
             var root = Path.GetFullPath(entry.Path);
             var full = ResolveInside(root, path);
-            if (full is null || !IsWritablePath(root, full)) return Error(StatusCodes.Status400BadRequest, "Invalid path.");
+            // On Windows a concurrent metadata probe can prevent the atomic rename in WritePayload.
+            // Serialize both path checks with the commit, but never hold the lock while reading the body.
+            lock (textCommit)
+            {
+                if (full is null || !IsWritablePath(root, full)) return Error(StatusCodes.Status400BadRequest, "Invalid path.");
+            }
             if (!EditableExtensions.Contains(Path.GetExtension(full)))
                 return Error(StatusCodes.Status415UnsupportedMediaType, "Only .lua, .cfg, .json, .txt and .md files can be edited.");
 
@@ -376,34 +419,44 @@ public static class UiServer
             try { text = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(body); }
             catch (DecoderFallbackException) { return Error(StatusCodes.Status400BadRequest, "Content is not valid UTF-8."); }
 
-            // Optimistic concurrency: overwrite only the version the editor was based on; create only if nothing is there.
-            var exists = File.Exists(full);
-            if (exists)
+            // Keep the version check and commit together for competing editor requests.
+            lock (textCommit)
             {
-                var ifMatch = http.Request.Headers.IfMatch.ToString();
-                if (ifMatch.Length == 0) return Error(StatusCodes.Status428PreconditionRequired, "If-Match header required to overwrite a file.");
+                try
+                {
+                    if (!IsWritablePath(root, full)) return Error(StatusCodes.Status400BadRequest, "Invalid path.");
+                    byte[]? previous = null;
+                    if (File.Exists(full))
+                    {
+                        var ifMatch = http.Request.Headers.IfMatch.ToString();
+                        if (ifMatch.Length == 0) return Error(StatusCodes.Status428PreconditionRequired, "If-Match header required to overwrite a file.");
+                        if (new FileInfo(full).Length > MaxTextFileBytes)
+                            return Error(StatusCodes.Status413PayloadTooLarge, "File is too large to edit.");
+                        previous = File.ReadAllBytes(full);
+                        var current = TextTag(previous);
+                        if (ifMatch != current)
+                            return Results.Json(new { error = "The file changed on disk since you opened it.", etag = current }, statusCode: StatusCodes.Status409Conflict);
+                        if (!System.Text.Unicode.Utf8.IsValid(previous))
+                            return Error(StatusCodes.Status415UnsupportedMediaType, "Convert this file to UTF-8 before editing.");
+                    }
+                    else if (http.Request.Headers.IfNoneMatch.ToString() != "*")
+                    {
+                        return Error(StatusCodes.Status428PreconditionRequired, "The file does not exist; send If-None-Match: * to create it.");
+                    }
 
-                var current = ETagOf(full);
-                if (ifMatch != current)
-                    return Results.Json(new { error = "The file changed on disk since you opened it.", etag = current }, statusCode: StatusCodes.Status409Conflict);
+                    var payload = EncodeText(text, previous);
+                    if (payload.Length > MaxTextFileBytes)
+                        return Error(StatusCodes.Status413PayloadTooLarge, "File is too large to save (limit 2 MB).");
+                    WritePayload(full, payload, previous is not null);
+                    var etag = TextTag(payload);
+                    http.Response.Headers.ETag = etag;
+                    return Results.Json(new { etag, size = payload.LongLength });
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return Error(StatusCodes.Status500InternalServerError, $"Could not write the file: {ex.Message}");
+                }
             }
-            else if (http.Request.Headers.IfNoneMatch.ToString() != "*")
-            {
-                return Error(StatusCodes.Status428PreconditionRequired, "The file does not exist; send If-None-Match: * to create it.");
-            }
-
-            try
-            {
-                WriteAtomically(full, text, exists);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return Error(StatusCodes.Status500InternalServerError, $"Could not write the file: {ex.Message}");
-            }
-
-            var etag = ETagOf(full);
-            http.Response.Headers.ETag = etag;
-            return Results.Json(new { etag, size = new FileInfo(full).Length });
         });
 
         // Structural Lua check of an editor buffer. Read-only on disk: the text comes from the request body, so it also
@@ -935,6 +988,8 @@ public static class UiServer
         });
     }
 
+    internal static string TextTag(byte[] bytes) => $"\"{Convert.ToHexString(SHA256.HashData(bytes))}\"";
+
     /// <summary>Quoted validator for a file: changes whenever size or modification time change.</summary>
     internal static string ETagOf(string fullPath)
     {
@@ -989,26 +1044,32 @@ public static class UiServer
     /// An existing file keeps its line-ending style (CRLF) and UTF-8 BOM, which avoids noisy diffs.</summary>
     internal static void WriteAtomically(string full, string text, bool exists)
     {
+        WritePayload(full, EncodeText(text, exists ? File.ReadAllBytes(full) : null), exists);
+    }
+
+    private static byte[] EncodeText(string text, byte[]? existing)
+    {
         var bom = false;
-        if (exists)
+        if (existing is not null)
         {
-            var existing = File.ReadAllBytes(full);
             bom = existing.Length >= 3 && existing[0] == 0xEF && existing[1] == 0xBB && existing[2] == 0xBF;
             if (Encoding.UTF8.GetString(existing).Contains("\r\n", StringComparison.Ordinal))
                 text = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n", "\r\n", StringComparison.Ordinal);
         }
 
+        var payload = Encoding.UTF8.GetBytes(text);
+        return bom ? Encoding.UTF8.GetPreamble().Concat(payload).ToArray() : payload;
+    }
+
+    private static void WritePayload(string full, byte[] payload, bool overwrite)
+    {
         var directory = Path.GetDirectoryName(full)!;
         Directory.CreateDirectory(directory);
-
-        var payload = Encoding.UTF8.GetBytes(text);
-        if (bom) payload = Encoding.UTF8.GetPreamble().Concat(payload).ToArray();
-
         var temp = Path.Combine(directory, $".{Path.GetFileName(full)}.{Guid.NewGuid():N}.fms-tmp");
         try
         {
             File.WriteAllBytes(temp, payload);
-            File.Move(temp, full, overwrite: true);
+            File.Move(temp, full, overwrite);
         }
         finally
         {

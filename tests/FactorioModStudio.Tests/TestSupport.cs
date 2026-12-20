@@ -81,6 +81,17 @@ internal sealed class FakeRunner : IProcessRunner
 
     public FakeRunner(Func<IReadOnlyList<string>, ProcessResult> behavior) => _behavior = behavior;
 
+    public static ProcessResult SuccessfulStep(IReadOnlyList<string> args, params string[] lines)
+    {
+        if (args[0] == "--create") File.WriteAllText(args[1], "save");
+        if (args[0] == "--benchmark")
+        {
+            var ticks = args[args.ToList().IndexOf("--benchmark-ticks") + 1];
+            lines = [.. lines, $"  Performed {ticks} updates in 1.0 ms"];
+        }
+        return new ProcessResult(0, false, lines);
+    }
+
     public List<IReadOnlyList<string>> Calls { get; } = new();
 
     public ProcessResult Run(string executable, IReadOnlyList<string> arguments, TimeSpan timeout, Action<string>? onLine = null)

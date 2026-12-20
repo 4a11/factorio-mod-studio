@@ -13,13 +13,31 @@ public class ReleaseReadinessTests
     private static ReadinessCheck Check(IReadOnlyList<ReadinessCheck> checks, string id) => checks.Single(c => c.Id == id);
 
     [Fact]
-    public void AlwaysSixChecks_InFixedOrder()
+    public void AlwaysSevenChecks_InFixedOrder()
     {
         using var mod = Fixtures.ValidMod();
-        Assert.Equal(new[] { "thumbnail", "changelog", "locale-name", "author", "errors", "packed" }, Eval(mod).Select(c => c.Id).ToArray());
+        Assert.Equal(new[] { "thumbnail", "changelog", "locale-name", "author", "errors", "packed", "id-length" }, Eval(mod).Select(c => c.Id).ToArray());
 
         using var empty = new TempDir();
-        Assert.Equal(6, ReleaseReadiness.Evaluate(empty.Path, ModInspector.Inspect(empty.Path), null).Count);
+        Assert.Equal(7, ReleaseReadiness.Evaluate(empty.Path, ModInspector.Inspect(empty.Path), null).Count);
+    }
+
+    [Theory]
+    [InlineData(3, "fail")]
+    [InlineData(4, "ok")]
+    [InlineData(49, "ok")]
+    [InlineData(50, "fail")]
+    [InlineData(100, "fail")]
+    public void PortalIdLength_IsIndependentOfLocalValidation(int length, string status)
+    {
+        var id = new string('m', length);
+        using var mod = Fixtures.ValidMod(Fixtures.ValidInfo.Replace("my-mod", id));
+        var checks = Eval(mod);
+        var check = Check(checks, "id-length");
+        Assert.Equal(status, check.Status);
+        Assert.Equal(length, check.Count);
+        Assert.Equal("info.json", check.File);
+        Assert.Equal("ok", Check(checks, "errors").Status);
     }
 
     [Theory]
@@ -46,6 +64,16 @@ public class ReleaseReadinessTests
         Assert.Equal("ok", Check(Eval(mod), "thumbnail").Status);
         File.Delete(mod.Combine("thumbnail.png"));
         Assert.Equal("warn", Check(Eval(mod), "thumbnail").Status);
+    }
+
+    [Fact]
+    public void Changelog_RepeatOfCurrentVersion_IsNotReady()
+    {
+        using var mod = Fixtures.ValidMod();
+        var entry = new string('-', 99) + "\nVersion: 1.2.3\n  Changes:\n    - x\n";
+        mod.Write("changelog.txt", entry + entry);
+        var check = Check(Eval(mod), "changelog");
+        Assert.Equal(("warn", "changelog.txt", 6), (check.Status, check.File, check.Line));
     }
 
     [Fact]
@@ -111,6 +139,40 @@ public class ReleaseReadinessTests
     }
 
     [Fact]
+    public void Thumbnail_WarnsWhenValidatorRejectsTheImage()
+    {
+        using var mod = Fixtures.ValidMod();
+        mod.Write("thumbnail.png", "not a PNG");
+        Assert.Equal("warn", Check(Eval(mod), "thumbnail").Status);
+    }
+
+    [Fact]
+    public void LocaleName_WarnsWhenDescriptionIsBlank()
+    {
+        using var mod = Fixtures.ValidMod();
+        mod.Write("locale/en/a.cfg", "[mod-name]\nmy-mod=Test\n[mod-description]\nmy-mod=   \n");
+        Assert.Equal("warn", Check(Eval(mod), "locale-name").Status);
+    }
+
+    [Fact]
+    public void Packed_WarnsForUnreadableOrDifferentContentsEvenWithOldTimestamps()
+    {
+        using var mod = Fixtures.ValidMod();
+        using var dist = new TempDir();
+        var archive = ModPackager.Pack(mod.Path, dist.Path).ArchivePath!;
+        var source = mod.Combine("data.lua");
+        var timestamp = File.GetLastWriteTimeUtc(source);
+        File.WriteAllText(source, "data:extend{  }\n");
+        File.SetLastWriteTimeUtc(source, timestamp);
+        Assert.Equal("warn", Check(Eval(mod, dist.Path), "packed").Status);
+
+        File.Delete(source);
+        Assert.Equal("warn", Check(Eval(mod, dist.Path), "packed").Status);
+        File.WriteAllText(archive, "broken zip");
+        Assert.Equal("warn", Check(Eval(mod, dist.Path), "packed").Status);
+    }
+
+    [Fact]
     public void Packed_InfoWithoutDistOrZip()
     {
         using var mod = Fixtures.ValidMod();
@@ -128,7 +190,7 @@ public class ReleaseReadinessTests
     {
         using var mod = Fixtures.ValidMod();
         using var dist = new TempDir();
-        var zip = dist.Write("my-mod_1.2.3.zip", "zip");
+        var zip = ModPackager.Pack(mod.Path, dist.Path).ArchivePath!;
         var t0 = DateTime.UtcNow.AddHours(-1);
         foreach (var f in ModFiles.Enumerate(mod.Path)) File.SetLastWriteTimeUtc(mod.Combine(f.Split('/')), t0);
         File.SetLastWriteTimeUtc(zip, t0.AddMinutes(10));
@@ -144,7 +206,7 @@ public class ReleaseReadinessTests
     {
         using var mod = Fixtures.ValidMod();
         var dist = mod.Combine("dist");
-        var zip = mod.Write("dist/my-mod_1.2.3.zip", "zip");
+        var zip = ModPackager.Pack(mod.Path, dist).ArchivePath!;
         var t0 = DateTime.UtcNow.AddHours(-1);
         foreach (var f in ModFiles.Enumerate(mod.Path, dist)) File.SetLastWriteTimeUtc(mod.Combine(f.Split('/')), t0);
         File.SetLastWriteTimeUtc(zip, t0.AddMinutes(10));
@@ -154,7 +216,7 @@ public class ReleaseReadinessTests
     }
 
     [Fact]
-    public async Task Api_ModOverviewIncludesSixReadinessItems()
+    public async Task Api_ModOverviewIncludesSevenReadinessItems()
     {
         using var mod = Fixtures.ValidMod();
         await using var ui = await UiServer.StartAsync(
@@ -168,17 +230,20 @@ public class ReleaseReadinessTests
         var overview = JsonDocument.Parse(await http.GetStringAsync($"/api/mods/{id}")).RootElement;
 
         var items = overview.GetProperty("readiness").EnumerateArray().ToList();
-        Assert.Equal(new[] { "thumbnail", "changelog", "locale-name", "author", "errors", "packed" }, items.Select(i => i.GetProperty("id").GetString()!).ToArray());
-        Assert.Equal(new[] { "ok", "ok", "warn", "ok", "ok", "info" }, items.Select(i => i.GetProperty("status").GetString()!).ToArray());
+        Assert.Equal(new[] { "thumbnail", "changelog", "locale-name", "author", "errors", "packed", "id-length" }, items.Select(i => i.GetProperty("id").GetString()!).ToArray());
+        Assert.Equal(new[] { "ok", "ok", "warn", "ok", "ok", "info", "ok" }, items.Select(i => i.GetProperty("status").GetString()!).ToArray());
+        Assert.Equal(6, items[6].GetProperty("count").GetInt32());
+        Assert.Equal("info.json", items[6].GetProperty("file").GetString());
         Assert.Equal("changelog.txt", items[1].GetProperty("file").GetString());
         Assert.Equal(0, items[4].GetProperty("count").GetInt32());
 
         // Packing creates dist/<name>_<version>.zip; the next request must see it (not cached).
         var dist = System.IO.Path.Combine(mod.Path, "dist");
-        Directory.CreateDirectory(dist);
-        File.WriteAllText(System.IO.Path.Combine(dist, "my-mod_1.2.3.zip"), "zip");
-        File.SetLastWriteTimeUtc(System.IO.Path.Combine(dist, "my-mod_1.2.3.zip"), DateTime.UtcNow.AddHours(1));
+        var archive = ModPackager.Pack(mod.Path, dist).ArchivePath!;
         overview = JsonDocument.Parse(await http.GetStringAsync($"/api/mods/{id}")).RootElement;
         Assert.Equal("ok", overview.GetProperty("readiness")[5].GetProperty("status").GetString());
+        File.WriteAllText(archive, "broken zip");
+        overview = JsonDocument.Parse(await http.GetStringAsync($"/api/mods/{id}")).RootElement;
+        Assert.Equal("warn", overview.GetProperty("readiness")[5].GetProperty("status").GetString());
     }
 }

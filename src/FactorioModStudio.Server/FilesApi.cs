@@ -67,7 +67,6 @@ internal static class FilesApi
 
     public static void Map(WebApplication app, ModCatalog catalog, ProjectContext context, FileManagerLauncher? launcher)
     {
-        launcher ??= StartProcess;
         var trashRoot = Path.Combine(catalog.WorkspaceDirectory ?? context.Root, ".fmstudio", "trash");
 
         // Resolves the mod for a write: unknown id -> 404, read-only -> 403.
@@ -343,17 +342,7 @@ internal static class FilesApi
                 if (!isFile && !Directory.Exists(target)) return Error(StatusCodes.Status404NotFound, "File or folder not found.");
             }
 
-            try
-            {
-                if (OperatingSystem.IsWindows()) launcher("explorer.exe", isFile ? new[] { $"/select,{target}" } : new[] { target });
-                else if (OperatingSystem.IsMacOS()) launcher("open", new[] { "-R", target });
-                else launcher("xdg-open", new[] { isFile ? Path.GetDirectoryName(target)! : target });
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
-            {
-                return Error(StatusCodes.Status500InternalServerError, $"Could not open the file manager: {ex.Message}");
-            }
-            return Results.NoContent();
+            return Reveal(target, isFile, launcher);
         });
 
         // ------------------------------------------------------------ delete a whole mod of the workspace, with undo
@@ -449,6 +438,23 @@ internal static class FilesApi
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
         }
         return true;
+    }
+
+    internal static IResult Reveal(string target, bool isFile, FileManagerLauncher? launcher)
+    {
+        launcher ??= StartProcess;
+        try
+        {
+            // Keep /select, outside the quotes .NET adds around paths containing spaces.
+            if (OperatingSystem.IsWindows()) launcher("explorer.exe", isFile ? new[] { "/select,", target } : new[] { target });
+            else if (OperatingSystem.IsMacOS()) launcher("open", new[] { "-R", target });
+            else launcher("xdg-open", new[] { isFile ? Path.GetDirectoryName(target)! : target });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return Error(StatusCodes.Status500InternalServerError, $"Could not open the file manager: {ex.Message}");
+        }
+        return Results.NoContent();
     }
 
     private static void StartProcess(string executable, IReadOnlyList<string> arguments)

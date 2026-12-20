@@ -10,7 +10,11 @@ public sealed record AvailableMod(
     string Path,
     bool IsDirectory,
     IReadOnlyList<Dependency> Dependencies,
-    string? Title = null);
+    string? Title = null)
+{
+    internal string? GameVersion { get; init; }
+    internal bool InvalidDependencies { get; init; }
+}
 
 /// <summary>Scans a folder (typically Factorio's "mods" directory) for installed mods, both zips and unpacked folders.</summary>
 public static class ModSource
@@ -62,7 +66,11 @@ public static class ModSource
         {
             var info = ModInfo.Parse(infoJson);
             if (info.Name is null || !ModVersion.TryParse(info.Version, out var version)) return null;
-            return new AvailableMod(info.Name, version, path, isDirectory, info.ParsedDependencies.ToList(), info.Title);
+            return new AvailableMod(info.Name, version, path, isDirectory, info.ParsedDependencies.ToList(), info.Title)
+            {
+                GameVersion = info.FactorioVersion,
+                InvalidDependencies = info.RawDependencies.Any(s => !Dependency.TryParse(s, out _))
+            };
         }
         catch (JsonException)
         {

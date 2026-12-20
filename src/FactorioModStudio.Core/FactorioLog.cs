@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace FactorioModStudio.Core;
 
 /// <summary>
@@ -9,6 +11,29 @@ namespace FactorioModStudio.Core;
 public static class FactorioLog
 {
     public const string FileName = "factorio-current.log";
+
+    /// <summary>Prefer the write directory Factorio resolved at startup, including overrides in a profile's config.</summary>
+    public static string? RunLogPath(string factorioExecutable, IReadOnlyList<string> arguments, IReadOnlyList<string> output)
+    {
+        // The startup header precedes mod output. A script message must never redirect log reads.
+        foreach (var line in output.Take(16))
+        {
+            if (Regex.IsMatch(line, @"^\s*\d+\.\d+ Binaries path:")) break;
+            var match = Regex.Match(line.TrimEnd(), @"^\s*\d+\.\d+ Write data path: (.+?)(?: \[\d+/\d+MB\])?$");
+            if (!match.Success) continue;
+            var directory = match.Groups[1].Value;
+            if (!Path.IsPathFullyQualified(directory) || directory.StartsWith("//", StringComparison.Ordinal)
+                || (OperatingSystem.IsWindows() && directory[1] != ':')) return null;
+            try { return Path.Combine(Path.GetFullPath(directory), FileName); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+        }
+
+        // With a custom config a fresh log at the default location may belong to a different game.
+        return HasCustomConfig(arguments) ? null : CurrentLogPath(factorioExecutable);
+    }
+
+    internal static bool HasCustomConfig(IReadOnlyList<string> arguments) =>
+        arguments.Any(a => a is "--config" or "-c" || a.StartsWith("--config=", StringComparison.Ordinal));
 
     /// <summary>The log of the installation whose executable is <paramref name="factorioExecutable"/>; null when it cannot be told.</summary>
     public static string? CurrentLogPath(string factorioExecutable)

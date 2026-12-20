@@ -12,6 +12,7 @@ import { createBottomPanel } from '/bottom-panel.js';
 import { createActionBar } from '/action-bar.js';
 import { createUpdateView } from '/update-view.js';
 import { createModMenu } from '/mod-menu.js';
+import { suggestModName, nameProblem, firstModFile, createPortalCheck } from '/new-mod-logic.js';
 import { createGameDataView } from '/game-data-view.js';
 import { createBlocksView } from '/blocks-view.js';
 import { createPalette } from '/palette.js';
@@ -19,7 +20,9 @@ import { createFilesView } from '/files-view.js';
 import { createProblemsView } from '/problems-view.js';
 import { findMods, readInfo, zipIdentity, assess, MAX_IMPORT_FILES } from '/import-logic.js';
 import { createContentDialog, loadBlocks, blockTitle, blockDescription, supportsVersion, CATEGORIES } from '/content-dialog.js';
+import { focusPrototypes, focusResources, groupChecks } from '/overview-logic.js';
 import { renderPrototypes as renderPrototypesView } from '/prototypes-view.js';
+import { resetResources } from '/resources-logic.js';
 import { renderResources as renderResourcesView, stopResourceSound } from '/resources-view.js';
 import { LANGUAGES, initI18n, setLanguage, getLanguage, onLanguageChange, t, formatNumber } from '/i18n.js';
 
@@ -77,7 +80,7 @@ const state = {
   protoMode: 'defined', // 'defined' (prototypes of this mod), 'touched' (existing prototypes referenced via data.raw) or 'game' (--dump-data)
   protoFamily: '', // family chip ('items', 'recipes', ...); protoType narrows it to one type
   protoTypesExpanded: false, // the family's type chips beyond the first ten are shown
-  protoView: 'type', // 'type' (sections per family) or 'name' (one row per object name)
+  protoView: 'name', // 'type' (sections per family) or 'name' (one row per object name)
   protoMissingOnly: false,
   protoCollapsed: new Set(), // collapsed family sections
   protoAllRows: new Set(), // family sections (or 'name') shown without the row limit
@@ -85,7 +88,8 @@ const state = {
   resFilter: '',
   resUnusedOnly: false,
   resSize: 'm', // preview size: 's', 'm' or 'l'
-  resExpanded: new Set(), // opened folder sections ('kind:folder'); they start collapsed
+  resFolders: false,
+  resExpanded: new Set(), // opened folder sections ('kind:folder')
   resAllRows: new Set(), // folder sections shown without the tile limit
   token: 0,
 };
@@ -93,10 +97,17 @@ const state = {
 const TABS = ['overview', 'files', 'prototypes', 'blocks', 'resources', 'locale', 'problems', 'build'];
 
 // The localisation editor keeps its own state and DOM; this page only hosts it and forwards live updates.
-const localeView = createLocaleView({ api, el });
+const localeView = createLocaleView({ api, el, openFile });
 
 // The Build tab (validate / pack / smoke / run with a live log) is likewise a persistent view hosted by this page.
-const buildView = createBuildView({ api, el, openFile: (path, line) => openFile(path, line), modName: () => currentMod()?.name ?? null });
+const buildView = createBuildView({
+  api, el, onPacked: scheduleRefresh,
+  openFile: (path, line) => openFile(path, line),
+  modName: () => currentMod()?.name ?? null,
+  modVersion: () => state.overview?.info?.factorioVersion,
+  hasFile: path => state.overview?.files?.some(file => file.path === path),
+  hasUnsaved: () => editorTabs.hasDirty() || localeView.hasUnsaved() || blocksView.hasUnsaved(state.currentId),
+});
 
 const fileUrl = (path) => `/api/mods/${encodeURIComponent(state.currentId)}/file?path=${encodeURIComponent(path)}`;
 
@@ -139,14 +150,16 @@ window.addEventListener('hashchange', route);
 async function route() {
   // Recipes used to have their own tab; old links land on the recipe family of the Prototypes tab.
   const [oldId, oldTab] = location.hash.replace(/^#\/?/, '').split('/');
-  if (oldId && oldTab === 'recipes') { history.replaceState(null, '', `#/${oldId}/prototypes`); selectRecipeFamily(); }
+  if (oldId && oldTab === 'recipes') { history.replaceState(null, '', `#/${oldId}/prototypes`); }
   const { id, tab } = parseHash();
   if (!id) return;
   if (tab !== 'resources' || id !== state.currentId) stopResourceSound();
+  const previousTab = state.tab;
   state.tab = tab;
 
   if (id !== state.currentId || !state.overview) {
     if (localeView.hasUnsaved() && !confirm(t('locale.discardConfirm'))) {
+      state.tab = previousTab;
       history.replaceState(null, '', `#/${state.currentId}/${state.tab}`);
       return;
     }
@@ -154,13 +167,16 @@ async function route() {
     const closed = closeViewer();
     suspendTabMemory = false;
     if (!closed) { // unsaved edits and the user chose to stay: put the address back
+      state.tab = previousTab;
       history.replaceState(null, '', `#/${state.currentId}/${state.tab}`);
       return;
     }
     localeView.reset();
     buildView.reset();
     filesView.reset();
-    state.resFilter = '';
+    focusPrototypes(state);
+    state.protoAllRows.clear();
+    resetResources(state);
     searchPanel.setMod(id);
     bottom.setMod();
     state.currentId = id;
@@ -170,7 +186,7 @@ async function route() {
     showMessage('content.loading');
     const token = ++state.token;
     try {
-      const overview = await api(`/api/mods/${encodeURIComponent(id)}`);
+      const overview = await api(`/api/mods/${encodeURIComponent(id)}?includeFolders=true&prototypeDetails=true`);
       if (token !== state.token) return;
       state.overview = overview;
     } catch (error) {
@@ -179,6 +195,7 @@ async function route() {
       return;
     }
   }
+  if (oldTab === 'recipes') selectRecipeFamily();
   renderModList();
   renderMod();
   uiState.setLastMod(state.currentId);
@@ -204,7 +221,7 @@ function togglePin(id) {
 const modMenu = createModMenu({
   el, api, isPinned, togglePin,
   open: (mod) => go(mod.id, state.tab),
-  hasUnsaved: (mod) => mod.id === state.currentId && (editorTabs.hasDirty() || localeView.hasUnsaved()),
+  hasUnsaved: (mod) => blocksView.hasUnsaved(mod.id) || mod.id === state.currentId && (editorTabs.hasDirty() || localeView.hasUnsaved()),
   refresh: () => refreshMods(),
 });
 
@@ -337,6 +354,8 @@ function renderContent(...nodes) {
 function renderMod(keepScroll = false) {
   const o = state.overview;
   const scroll = $('#content').scrollTop;
+  const restoreChecksFocus = keepScroll && document.activeElement?.matches('.readiness-passed summary');
+  const restoreProblemFilter = keepScroll && state.tab === 'problems' && document.activeElement === problemsView.filter;
   const info = o.info || {};
   const counts = categoryCounts(o);
 
@@ -361,7 +380,7 @@ function renderMod(keepScroll = false) {
 
   const tabCount = {
     files: o.files.length, prototypes: o.prototypes.length, blocks: (o.blocks || []).length,
-    resources: counts.graphics + counts.sound, problems: o.issues.length,
+    resources: counts.graphics + counts.sound, problems: o.issues?.length ?? '—',
   };
 
   // The Blocks tab is there when the mod has building blocks (or it is the one open).
@@ -376,6 +395,8 @@ function renderMod(keepScroll = false) {
   const panels = { overview: renderOverview, files: renderFiles, prototypes: renderPrototypes, blocks: renderBlocks, resources: renderResources, problems: renderProblems, locale: renderLocale, build: renderBuild };
   renderContent(header, tabs, panels[state.tab](o, counts));
   $('#content').scrollTop = keepScroll ? scroll : 0;
+  if (restoreChecksFocus) $('.readiness-passed summary')?.focus({ preventScroll: true });
+  if (restoreProblemFilter && problemsView.filter.isConnected) problemsView.filter.focus({ preventScroll: true });
   // The tab strip is one scrollable row: keep the selected tab in view.
   const selected = tabs.querySelector('[aria-selected="true"]');
   if (selected) tabs.scrollLeft = Math.max(0, selected.offsetLeft - (tabs.clientWidth - selected.offsetWidth) / 2);
@@ -398,40 +419,54 @@ function categoryCounts(o) {
 }
 
 const READINESS_ICONS = { ok: '✓', warn: '!', fail: '✕', info: 'i' };
-const READINESS_KEYS = { thumbnail: 'thumbnail', changelog: 'changelog', 'locale-name': 'localeName', author: 'author', errors: 'errors', packed: 'packed' };
+const READINESS_KEYS = { thumbnail: 'thumbnail', changelog: 'changelog', 'locale-name': 'localeName', author: 'author', errors: 'errors', packed: 'packed', 'id-length': 'idLength' };
 
 /** What to do about a check that is not done yet: an explicit button label and its action, or null. */
 function readinessAction(c, o) {
   if (c.status === 'ok') return null;
-  const toTab = (tab, key) => ({ label: t(key), run: () => go(state.currentId, tab) });
-  if (c.file) return { label: t('readiness.action.open', { file: c.file }), run: () => openFile(c.file, c.line) };
+  const toTab = (tab, key, prepare) => ({ label: t(key), run: () => { prepare?.(); go(state.currentId, tab); } });
+  if (c.file && o.files.some((f) => f.path === c.file)) return { label: t('readiness.action.open', { file: c.file }), run: () => openFile(c.file, c.line) };
   if (c.id === 'changelog' && o.files.some((f) => f.path === 'changelog.txt'))
     return { label: t('readiness.action.open', { file: 'changelog.txt' }), run: () => openFile('changelog.txt') };
-  if (c.id === 'changelog' || c.id === 'thumbnail') return toTab('files', 'readiness.action.files');
-  if (c.id === 'errors') return toTab('problems', 'readiness.action.problems');
-  if (c.id === 'locale-name') return toTab('locale', 'readiness.action.locale');
+  if (c.file || c.id === 'changelog' || c.id === 'thumbnail') {
+    const name = c.id === 'thumbnail' && o.files.some((f) => f.path === 'thumbnail.png') ? 'thumbnail.png' : '';
+    return toTab('files', 'readiness.action.files', () => filesView.focusFiles('', name));
+  }
+  if (c.id === 'errors') return toTab('problems', 'readiness.action.problems', () => problemsView.focusSeverity('error'));
+  if (c.id === 'locale-name') return toTab('locale', 'readiness.action.locale', () => localeView.clearFilters());
   if (c.id === 'packed') return toTab('build', 'readiness.action.build');
   return null;
 }
 
+const expandedChecks = new Set();
+
 // Checklist with a segmented progress bar; every open item gets a button that says what it does.
 function renderReadiness(checks, o) {
   if (!checks || !checks.length) return null;
-  const done = checks.filter((c) => c.status === 'ok').length;
+  const { passed, pending } = groupChecks(checks);
+  const id = state.currentId;
+  const rows = (items) => el('ul', { class: 'readiness-list' }, items.map((c) => {
+    const key = READINESS_KEYS[c.id] || c.id;
+    const text = t(`readiness.${key}.${c.status}`, { version: c.version ?? '?', n: c.count ?? 0 });
+    const action = readinessAction(c, o);
+    return el('li', { class: `readiness-row ${c.status}`, 'data-testid': 'readiness-row', 'data-id': c.id, 'data-status': c.status },
+      el('span', { class: `readiness-icon ${c.status}`, 'aria-hidden': 'true', text: READINESS_ICONS[c.status] || '?' }),
+      el('span', { class: 'readiness-text', text }),
+      action && el('button', { class: 'readiness-action', type: 'button', 'data-testid': 'readiness-action', onclick: action.run, text: action.label }));
+  }));
+  const summary = el('summary', { text: t('readiness.passed', { done: passed.length }) });
+  const details = el('details', { class: 'readiness-passed', open: expandedChecks.has(id),
+    ontoggle: (event) => {
+      if (!event.target.isConnected) return;
+      if (event.target.open) expandedChecks.add(id); else expandedChecks.delete(id);
+    } }, summary, rows(passed));
   return el('section', { class: 'readiness', 'data-testid': 'readiness' },
     el('div', { class: 'readiness-head' },
       el('h3', { text: t('readiness.heading') }),
       el('div', { class: 'readiness-bar', 'aria-hidden': 'true' }, checks.map((c) => el('span', { class: c.status }))),
-      el('span', { class: 'muted small', 'data-testid': 'readiness-progress', text: t('readiness.progress', { ok: done, total: checks.length }) })),
-    el('ul', { class: 'readiness-list' }, checks.map((c) => {
-      const key = READINESS_KEYS[c.id] || c.id;
-      const text = t(`readiness.${key}.${c.status}`, { version: c.version ?? '?', n: c.count ?? 0 });
-      const action = readinessAction(c, o);
-      return el('li', { class: `readiness-row ${c.status}`, 'data-testid': 'readiness-row', 'data-id': c.id, 'data-status': c.status },
-        el('span', { class: `readiness-icon ${c.status}`, 'aria-hidden': 'true', text: READINESS_ICONS[c.status] || '?' }),
-        el('span', { class: 'readiness-text', text }),
-        action && el('button', { class: 'readiness-action', type: 'button', 'data-testid': 'readiness-action', onclick: action.run, text: action.label }));
-    })));
+      el('span', { class: 'muted small', 'data-testid': 'readiness-progress', text: t('readiness.progress', { ok: passed.length, total: checks.length }) })),
+    pending.length > 0 && rows(pending),
+    passed.length > 0 && details);
 }
 
 /**
@@ -453,18 +488,11 @@ function coverage(cov) {
 
 /** Prototypes tab filters for "the recipes of this mod" (the Overview card and old #/mod/recipes links). */
 function selectRecipeFamily() {
-  state.protoMode = 'defined';
-  state.protoFamily = 'recipes';
-  state.protoType = '';
-  state.protoFilter = '';
-  state.protoMissingOnly = false;
+  focusPrototypes(state, { family: 'recipes' });
 }
 
 function showTouched(type) {
-  state.protoMode = 'touched';
-  state.protoFamily = '';
-  state.protoType = type || '';
-  state.protoFilter = '';
+  focusPrototypes(state, { mode: 'touched', type: type || '' });
   if (state.tab === 'prototypes') renderMod(); else go(state.currentId, 'prototypes');
 }
 
@@ -477,7 +505,7 @@ function renderOverview(o, counts) {
   el('span', { class: 'ov-card-head' }, el('span', { class: `fi-icon ${icon}`, 'aria-hidden': 'true' }), el('span', { class: 'label', text: label })),
   el('span', { class: 'num', text: num }),
   extra.sub && el('span', { class: 'sub muted small', 'data-testid': extra.testid ? `${extra.testid}-sub` : null, title: extra.title || null, text: extra.sub }));
-  const toTab = (tab) => () => go(state.currentId, tab);
+  const toTab = (tab, prepare) => () => { prepare(); go(state.currentId, tab); };
   const cov = coverage(o.localeCoverage);
 
   const entryPoints = o.files.filter((f) => f.role);
@@ -493,22 +521,22 @@ function renderOverview(o, counts) {
     currentMod()?.editable ? renderReadiness(o.readiness, o) : null,
     o.notes.map((n) => el('p', { class: 'note', text: n })),
     el('div', { class: 'cards' },
-      card(counts.script, t('overview.scripts'), 'fi-file cat-script', toTab('files')),
-      card(o.prototypes.length, t('overview.prototypes'), 'fi-cube', toTab('prototypes')),
-      card(o.recipes.length, t('overview.recipes'), 'fi-recipe', () => { selectRecipeFamily(); go(state.currentId, 'prototypes'); }),
-      card(counts.graphics, t('overview.graphics'), 'fi-image', () => { state.resKind = 'graphics'; go(state.currentId, 'resources'); }),
-      card(counts.sound, t('overview.sounds'), 'fi-sound', () => { state.resKind = 'sound'; go(state.currentId, 'resources'); }),
-      card(o.languages.length, t('overview.translations'), 'fi-globe', toTab('locale'), { testid: 'card-translations', sub: cov.text, title: cov.title }),
+      card(counts.script, t('overview.scripts'), 'fi-file cat-script', toTab('files', () => filesView.focusFiles('script'))),
+      card(o.prototypes.length, t('overview.prototypes'), 'fi-cube', toTab('prototypes', () => focusPrototypes(state))),
+      card(o.recipes.length, t('overview.recipes'), 'fi-recipe', toTab('prototypes', selectRecipeFamily)),
+      card(counts.graphics, t('overview.graphics'), 'fi-image', toTab('resources', () => focusResources(state, 'graphics'))),
+      card(counts.sound, t('overview.sounds'), 'fi-sound', toTab('resources', () => focusResources(state, 'sound'))),
+      card(o.languages.length, t('overview.translations'), 'fi-globe', toTab('locale', () => localeView.clearFilters()), { testid: 'card-translations', sub: cov.text, title: cov.title }),
       card(o.touched.length, t('overview.touched'), 'fi-pencil', () => showTouched(''), { testid: 'card-touched' }),
-      card(errors, t('overview.errors'), 'fi-error', toTab('problems'), { testid: 'card-errors', class: errors > 0 ? 'bad' : '' }),
-      card(warnings, t('overview.warnings'), 'fi-warning', toTab('problems'), { testid: 'card-warnings', class: warnings > 0 ? 'warn' : '' })),
+      card(errors, t('overview.errors'), 'fi-error', toTab('problems', () => problemsView.focusSeverity('error')), { testid: 'card-errors', class: errors > 0 ? 'bad' : '' }),
+      card(warnings, t('overview.warnings'), 'fi-warning', toTab('problems', () => problemsView.focusSeverity('warning')), { testid: 'card-warnings', class: warnings > 0 ? 'warn' : '' })),
     el('h3', { class: 'section', text: t('overview.entryPoints') }),
     entryPoints.length
       ? el('div', { class: 'ov-list', 'data-testid': 'entry-points' }, entryPoints.map((f) =>
           el('button', { class: 'ov-row', type: 'button', title: t('readiness.action.open', { file: f.path }), onclick: () => openFile(f.path) },
             el('span', { class: 'fi-icon fi-file cat-script', 'aria-hidden': 'true' }),
             el('span', { class: 'mono ov-row-path', text: f.path }),
-            el('span', { class: 'muted small ov-row-role', text: f.role }),
+            el('span', { class: 'muted small ov-row-role', text: t(`overview.role.${f.path.toLowerCase().startsWith('migrations/') ? 'migration' : f.path.toLowerCase().slice(0, -4)}`) }),
             el('span', { class: 'ov-row-go', 'aria-hidden': 'true', text: '›' }))))
       : el('p', { class: 'muted ov-empty', text: t('overview.noEntryPoints') }),
     touchedChips.length > 0 && [
@@ -542,10 +570,10 @@ function renderBuild() {
 // Its "In the game" mode (the game's own data, from --dump-data) is game-data-view.js; it keeps its state per mod.
 // The Blocks tab (blocks-view.js): the mod's building blocks with their properties, rename, remove and upgrade. Saving changes the
 // block's files, which the live updates then show everywhere. Other tabs open a block in it.
-const blocksView = createBlocksView({ api, el, openFile: (path, line) => openFile(path, line), fileUrl, installation: chosenInstallation });
+const blocksView = createBlocksView({ scheduleRefresh, api, el, openFile: (path, line) => openFile(path, line), fileUrl, installation: chosenInstallation });
 const openBlock = (file) => {
   if (!state.currentId) return;
-  blocksView.select(state.currentId, file);
+  if (!blocksView.select(state.currentId, file)) return;
   if (state.tab === 'blocks') renderMod(true); else go(state.currentId, 'blocks');
 };
 
@@ -555,8 +583,9 @@ function renderBlocks(o) {
 const gameDataView = createGameDataView({ api, el, openFile: (path, line) => openFile(path, line), fileUrl, installation: chosenInstallation, openBlock });
 
 function renderPrototypes(o) {
-  return renderPrototypesView(o, { el, state, openFile, fileUrl, openBlock, rerender: () => renderMod(true),
-    gameData: () => gameDataView.show(o, state.currentId, !!currentMod()?.editable) });
+  const editable = !!currentMod()?.editable;
+  return renderPrototypesView(o, { el, state, editable, openFile, fileUrl, openBlock, rerender: () => renderMod(true),
+    gameData: () => gameDataView.show(o, state.currentId, editable) });
 }
 
 // The Resources tab (graphics and sounds by folder, unused filter, icon users, copy Lua path) lives in resources-view.js.
@@ -582,11 +611,12 @@ const closeViewer = (force = false) => editorTabs.closeViewer(force);
 
 // The Problems tab (problems-view.js): filter, severity toggles, grouping by rule / file, copy for bug reports.
 const problemsView = createProblemsView({ el, getModId: () => state.currentId, openFile,
+  showFiles: () => { filesView.focusFiles(); go(state.currentId, 'files'); },
   canQuickFix: () => !!currentMod()?.editable, quickFix: applyProblemFix });
 
 async function applyProblemFix(issue) {
   const id = state.currentId;
-  if (!id || !currentMod()?.editable) return;
+  if (!id || !currentMod()?.editable) throw new Error(t('problems.fixStale'));
   const kind = issue.pathCaseFix ? 'pathCaseFix' : 'localeKeyFix';
   const current = await api(`/api/mods/${encodeURIComponent(id)}`);
   if (id !== state.currentId) return;
@@ -766,12 +796,15 @@ function syncChrome() {
 }
 
 // Problems: the mod's own checks plus what the game said in its newest smoke test or run.
+// Each fresh overview replaces its issue list, even if only a path or a line changed.
+let displayedIssues = null;
 let problemsSignature = '';
 function syncProblems() {
-  if (!state.overview) { problemsSignature = ''; bottom.setIssues(null); return; }
+  if (!state.overview) { displayedIssues = null; problemsSignature = ''; bottom.setIssues(null); return; }
   const game = buildView.gameIssues();
-  const signature = `${state.currentId}|${state.overview.issues?.length ?? 0}|${JSON.stringify(game)}`;
-  if (signature === problemsSignature) return;
+  const signature = `${state.currentId}|${JSON.stringify(game)}`;
+  if (displayedIssues === state.overview.issues && signature === problemsSignature) return;
+  displayedIssues = state.overview.issues;
   problemsSignature = signature;
   bottom.setIssues([...(state.overview.issues || []), ...game]);
 }
@@ -835,8 +868,8 @@ function commandList() {
     if (editable) add('pack', t('ui.cmd.pack'), () => buildView.start('pack', 'palette'));
     if (editable && job.factorioFound) {
       add('smoke', t('ui.cmd.smoke'), () => buildView.start('smoke', 'palette'));
-      add('run', t('ui.cmd.run'), () => buildView.start('run', 'palette'));
-      add('try', t('ui.cmd.try'), () => buildView.start('try', 'palette'));
+      if (job.game.run) add('run', t('ui.cmd.run'), () => buildView.start('run', 'palette'));
+      if (job.game.try) add('try', t('ui.cmd.try'), () => buildView.start('try', 'palette'));
     }
   }
   add('new-mod', t('ui.cmd.newMod'), openNewModDialog);
@@ -872,7 +905,10 @@ const palette = createPalette({
   openFile: (path, line, column) => openFile(path, line, column),
   openMod: (id) => go(id, state.tab),
 });
-$('#palette-open').addEventListener('click', () => palette.openFiles());
+const paletteButton = $('#palette-open');
+paletteButton.querySelector('kbd').textContent = shortcutText('Ctrl+P');
+paletteButton.setAttribute('aria-keyshortcuts', isMac ? 'Meta+P' : 'Control+P');
+paletteButton.addEventListener('click', () => palette.openFiles());
 
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -896,9 +932,9 @@ async function refreshOverview() {
   if (!id) return;
   // Do not rebuild the page under the user's hands while they type in a filter box.
   const active = document.activeElement;
-  if (active && $('#content').contains(active) && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName)) { scheduleRefresh(); return; }
+  if (active && active !== problemsView.filter && $('#content').contains(active) && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName)) { scheduleRefresh(); return; }
   try {
-    const overview = await api(`/api/mods/${encodeURIComponent(id)}`);
+    const overview = await api(`/api/mods/${encodeURIComponent(id)}?includeFolders=true&prototypeDetails=true`);
     if (id !== state.currentId) return;
     state.overview = overview;
     renderMod(true);
@@ -906,12 +942,20 @@ async function refreshOverview() {
 }
 
 async function refreshMods() {
+  const absentId = state.currentId && !currentMod() ? state.currentId : null;
   try { state.mods = await api('/api/mods'); } catch { return; }
   if (state.project?.workspaceExists === false && state.mods.some((m) => m.source === 'workspace')) {
     state.project.workspaceExists = true; // the folder was created by an import
     setLive(!!state.live);
   }
   if (state.currentId && !state.mods.some((m) => m.id === state.currentId)) {
+    // A watcher event must never discard unsaved tabs. Keep the buffers accessible
+    // for copying or saving when the workspace becomes available again.
+    if (editorTabs.hasDirty()) {
+      editorTabs.onModUnavailable();
+      renderModList();
+      return;
+    }
     suspendTabMemory = true;
     closeViewer(true);
     suspendTabMemory = false;
@@ -923,6 +967,9 @@ async function refreshMods() {
     state.overview = null;
     syncChrome();
     showMessage('content.unavailable');
+  } else if (absentId && state.currentId === absentId) {
+    editorTabs.onResync();
+    scheduleRefresh();
   }
   renderModList();
 }
@@ -1307,11 +1354,35 @@ $('#folder-input').addEventListener('change', (e) => {
 
 // ---------------------------------------------------------------- creating a new mod from a template
 
-const NAME_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
-const RESERVED_NAMES = new Set(['CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$', ...Array.from({ length: 9 }, (_, i) => `COM${i + 1}`), ...Array.from({ length: 9 }, (_, i) => `LPT${i + 1}`)]);
 const AUTHOR_KEY = 'fms.author';
+const PORTAL_CHECK_KEY = 'fms.checkPortalId';
+const newMod = { templates: null, busy: false, manual: false, session: 0, versionChanged: false };
 
-const newMod = { templates: null, busy: false };
+const checkPortalId = createPortalCheck(
+  (id, signal) => api('/api/portal/check-id?name=' + encodeURIComponent(id), { method: 'POST', signal }),
+  (status, phase, options = []) => {
+    const hint = $('#nm-portal-status');
+    hint.dataset.status = status;
+    hint.textContent = status ? t('newmod.portal.' + status) : '';
+    $('#nm-portal-retry').hidden = status !== 'unknown' && phase !== 'unavailable';
+    const choices = $('#nm-portal-options');
+    choices.replaceChildren();
+    if (!phase) return;
+    choices.append(el('span', { text: t('newmod.portal.' + phase) }));
+    for (const id of options) {
+      choices.append(el('button', { type: 'button', class: 'mono', text: id, onclick: () => {
+        const input = $('#nm-name');
+        input.value = id;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.focus();
+      } }));
+    }
+  },
+  id => !!workspaceModNamed(id));
+
+function updatePortalCheck() {
+  checkPortalId($('#new-mod-dialog').open && $('#nm-portal').checked ? $('#nm-name').value : '');
+}
 
 function rememberedAuthor() {
   try { return localStorage.getItem(AUTHOR_KEY) || ''; } catch { return ''; }
@@ -1323,24 +1394,33 @@ function rememberAuthor(author) {
 /** "hello-world" -> "Hello World" (mirrors the server's default title, used as a placeholder). */
 const humanize = (name) => name.split(/[-_]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
 
-/** Key of the translated problem description, or '' when the name is fine. */
-function nameProblem(name) {
-  if (!name) return 'dialog.error.enter';
-  if (name.length > 100) return 'dialog.error.tooLong';
-  if (!/^[A-Za-z0-9_-]+$/.test(name)) return 'dialog.error.chars';
-  if (RESERVED_NAMES.has(name.toUpperCase())) return 'dialog.error.reserved';
-  return NAME_PATTERN.test(name) ? '' : 'dialog.error.invalid';
+function updateNameHint(submitted = false) {
+  const name = $('#nm-name').value;
+  const title = $('#nm-title').value.trim();
+  const problem = name || title || submitted ? nameProblem(name) : '';
+  const hint = $('#nm-name-hint');
+  const workspace = state.project?.workspace || '';
+  const separator = workspace.includes('\\') ? '\\' : '/';
+  const folder = workspace ? workspace.replace(/[/\\]$/, '') + separator + name : name;
+  $('#nm-name').setAttribute('aria-invalid', String(!!problem));
+  hint.className = 'small nm-hint ' + (problem ? 'bad' : 'muted');
+  hint.textContent = problem ? t(problem, { n: name.length }) : name ? t('dialog.folder', { name: folder }) : t('dialog.nameHint');
+  $('#nm-title').placeholder = name && !problem ? humanize(name) || name : t('newmod.example');
+  $('#nm-auto').hidden = !newMod.manual || !suggestModName(title);
+  updatePortalCheck();
+  updateCreateButton();
 }
 
-function updateNameHint() {
-  const input = $('#nm-name');
-  const hint = $('#nm-name-hint');
-  const name = input.value;
-  const problem = name ? nameProblem(name) : '';
-  input.setAttribute('aria-invalid', problem ? 'true' : 'false');
-  hint.className = 'small nm-hint ' + (problem ? 'bad' : name ? 'good' : 'muted');
-  hint.textContent = problem ? t(problem) : name ? t('dialog.folder', { name }) : t('dialog.nameHint');
-  $('#nm-title').placeholder = name && !problem ? humanize(name) || name : t('dialog.titlePlaceholder');
+function suggestName() {
+  if (!newMod.manual) $('#nm-name').value = suggestModName($('#nm-title').value);
+  updateNameHint();
+}
+
+function updateCreateButton() {
+  const selected = $('#nm-template-list input:checked');
+  const ready = selected && !selected.disabled && newModVersion() && !$('#nm-content-list input:checked[data-incompatible]');
+  $('#nm-create').disabled = newMod.busy || !ready || !!nameProblem($('#nm-name').value);
+  $('#nm-entry').textContent = ready ? t('newmod.opens', { file: selected.value === 'runtime-script' ? 'control.lua' : 'data.lua' }) : '';
 }
 
 // `build` returns { text, actions }; kept for redrawing after a language switch.
@@ -1361,15 +1441,36 @@ function renderNewModStatus() {
 }
 const newModText = (key, params, bad = false) => setNewModStatus(() => ({ text: t(key, params) }), bad);
 
-async function loadTemplates() {
-  if (newMod.templates) return newMod.templates;
-  newMod.templates = await api('/api/templates');
+function renderTemplates() {
+  if (!newMod.templates) return;
+  const selected = $('#nm-template-list input:checked')?.value || newMod.templates[0]?.id;
+  $('#nm-template-list').replaceChildren(...newMod.templates.map(tpl => {
+    const key = 'newmod.template.' + tpl.id;
+    return el('label', { class: 'nm-template', 'data-template': tpl.id },
+      el('input', { type: 'radio', name: 'nm-template', value: tpl.id, checked: tpl.id === selected }),
+      el('span', {}, el('strong', { text: t(key) === key ? tpl.title : t(key) }),
+        el('span', { class: 'muted small', text: t(key + '.hint') === key + '.hint' ? tpl.description : t(key + '.hint') }),
+        el('span', { class: 'small nm-template-reason' })));
+  }));
+}
+
+async function loadTemplates(session) {
   const list = $('#nm-template-list');
-  list.replaceChildren(...newMod.templates.map((tpl, i) => el('label', { class: 'nm-template', 'data-template': tpl.id },
-    el('input', { type: 'radio', name: 'nm-template', value: tpl.id, checked: i === 0 }),
-    el('span', {}, el('strong', { text: tpl.title }), el('span', { class: 'muted small', text: tpl.description }), el('span', { class: 'small nm-template-reason' })))));
-  updateTemplateAvailability();
-  return newMod.templates;
+  try {
+    if (!newMod.templates) {
+      list.textContent = t('build.path.loading');
+      const templates = await api('/api/templates');
+      if (session !== newMod.session) return;
+      if (!templates.length) throw new Error(t('dialog.createFailed'));
+      newMod.templates = templates;
+    }
+    renderTemplates();
+    updateTemplateAvailability();
+  } catch (error) {
+    if (session !== newMod.session) return;
+    list.replaceChildren(el('span', { class: 'small', text: t('dialog.loadTemplatesFailed', { message: error.message }) }),
+      el('button', { type: 'button', text: t('build.get.retry'), onclick: () => loadTemplates(session) }));
+  }
 }
 
 const VERSION_PATTERN = /^\d+\.\d+$/;
@@ -1388,7 +1489,7 @@ function updateTemplateAvailability() {
   $('#nm-version-custom').hidden = !custom;
   const version = newModVersion();
   const list = $('#nm-template-list');
-  let selectedGone = false;
+  // Never silently substitute a different template when switching game versions.
   for (const label of list.querySelectorAll('.nm-template')) {
     const info = newMod.templates?.find((tpl) => tpl.id === label.dataset.template);
     const supported = !version || !info || !Array.isArray(info.supportedVersions) || info.supportedVersions.includes(version);
@@ -1396,106 +1497,115 @@ function updateTemplateAvailability() {
     input.disabled = !supported;
     if (supported) label.removeAttribute('data-unsupported'); else label.setAttribute('data-unsupported', 'true');
     label.querySelector('.nm-template-reason').textContent = supported ? '' : t('newmod.unsupported', { version, versions: (info.supportedVersions || []).join(', ') });
-    if (!supported && input.checked) { input.checked = false; selectedGone = true; }
   }
-  if (selectedGone) {
-    const fallback = list.querySelector('input:not(:disabled)');
-    if (fallback) fallback.checked = true;
-  }
-  const hint = $('#nm-version-hint');
-  hint.textContent = custom && !version ? t('newmod.versionInvalid') : '';
-  hint.className = 'small nm-hint ' + (custom && !version ? 'bad' : 'muted');
+  const invalid = custom && !version;
+  $('#nm-version-custom').setAttribute('aria-invalid', String(invalid));
+  $('#nm-version-hint').textContent = invalid ? t('newmod.versionInvalid')
+    : $('#nm-template-list input:checked:disabled') ? t('newmod.chooseTemplate') : '';
   renderStartContent();
+  updateCreateButton();
 }
 
-// Starting content: building blocks put into the new mod right away, grouped by category. Ticks survive re-rendering.
+// Keep the selection across version changes. An incompatible choice must be resolved before writing.
 let startBlocks = null;
 
 function renderStartContent() {
   const list = $('#nm-content-list');
-  const hint = $('#nm-content-hint');
-  if (!startBlocks) { list.replaceChildren(); hint.textContent = ''; return; }
+  if (!startBlocks) return;
   const version = newModVersion();
-  const usable = !!version && startBlocks.length > 0 && supportsVersion(startBlocks[0], version);
-  const ticked = new Set([...list.querySelectorAll('input:checked')].map((i) => i.value));
-  hint.textContent = usable ? t('content.startHint') : t('content.startUnsupported', { versions: startBlocks[0]?.supportedVersions.join(', ') || '' });
-  hint.className = 'small nm-hint ' + (usable ? 'muted' : 'bad');
-  list.replaceChildren(...CATEGORIES.filter((c) => startBlocks.some((b) => b.category === c)).map((category) => el('div', { class: 'nm-content-group' },
+  const ticked = new Set([...list.querySelectorAll('input:checked')].map(i => i.value));
+  const usable = block => !!version && supportsVersion(block, version);
+  list.replaceChildren(...CATEGORIES.filter(c => startBlocks.some(b => b.category === c)).map(category => el('div', { class: 'nm-content-group' },
     el('span', { class: 'nm-content-category small muted', text: t(`content.category.${category}`) }),
-    el('div', { class: 'nm-content-chips' }, ...startBlocks.filter((b) => b.category === category).map((block) => el('label', { class: 'chip', title: blockDescription(block) },
-      el('input', { type: 'checkbox', value: block.id, checked: usable && ticked.has(block.id), disabled: !usable }),
+    el('div', { class: 'nm-content-chips' }, ...startBlocks.filter(b => b.category === category).map(block => el('label', { class: 'chip', title: blockDescription(block) },
+      el('input', { type: 'checkbox', value: block.id, checked: ticked.has(block.id), 'data-incompatible': !usable(block) }),
       el('span', { text: blockTitle(block) })))))));
+  updateBlockCount();
+}
+
+function updateBlockCount() {
+  const list = $('#nm-content-list');
+  for (const input of list.querySelectorAll('input[data-incompatible]')) input.disabled = !input.checked;
+  const conflict = !!list.querySelector('input:checked[data-incompatible]');
+  const usable = !!list.querySelector('input:not([data-incompatible])');
+  const count = list.querySelectorAll('input:checked').length;
+  const hint = $('#nm-content-hint');
+  hint.textContent = conflict ? t('newmod.blockConflict') : usable ? t('content.startHint')
+    : t('content.startUnsupported', { versions: startBlocks[0]?.supportedVersions.join(', ') || '' });
+  hint.className = 'small nm-hint ' + (usable && !conflict ? 'muted' : 'bad');
+  $('#nm-count').textContent = conflict || !usable ? hint.textContent : count ? '+' + count : t('dialog.optional');
+  $('#nm-count').classList.toggle('bad', conflict);
+  updateCreateButton();
 }
 
 function openNewModDialog() {
   const dialog = $('#new-mod-dialog');
+  if (newMod.busy || dialog.open) return;
+  const session = ++newMod.session;
+  newMod.manual = newMod.versionChanged = false;
   $('#nm-form').reset();
+  try { $('#nm-portal').checked = localStorage.getItem(PORTAL_CHECK_KEY) !== 'off'; } catch { /* use the default */ }
+  $('#nm-template-list').replaceChildren();
+  $('#nm-content-list').replaceChildren();
+  $('#nm-content').open = $('#nm-metadata').open = false;
   $('#nm-author').value = rememberedAuthor();
+  $('#nm-content-hint').textContent = t('build.path.loading');
   setNewModStatus(null);
   updateNameHint();
   updateTemplateAvailability();
-  // Default to the installed game's version (2.1.24 -> 2.1) instead of the 2.0 in the markup, unless it was changed meanwhile.
-  const versionBefore = $('#nm-version').value;
-  api('/api/environment').then((env) => {
+  dialog.showModal();
+  $('#nm-fields').scrollTop = 0;
+  $('#nm-title').focus();
+  loadTemplates(session);
+  api('/api/environment').then(env => {
+    if (session !== newMod.session || newMod.versionChanged || newMod.busy) return;
     const installed = /^(\d+\.\d+)\./.exec(env?.factorio?.version || '')?.[1];
     const select = $('#nm-version');
-    if (installed && select.value === versionBefore && [...select.options].some((o) => o.value === installed)) {
+    if (installed && [...select.options].some(o => o.value === installed)) {
       select.value = installed;
       updateTemplateAvailability();
     }
-  }).catch(() => { /* no game found: the markup's default stays */ });
-  $('#nm-create').disabled = false;
-  newMod.busy = false;
-  dialog.showModal();
-  $('#nm-name').focus();
-  loadTemplates().then(() => {
-    const first = $('#nm-template-list input');
-    if (first && !$('#nm-template-list input:checked')) first.checked = true;
-  }).catch((error) => newModText('dialog.loadTemplatesFailed', { message: error.message }, true));
-  $('#nm-content-list').replaceChildren();
-  loadBlocks(api).then((blocks) => { startBlocks = blocks; renderStartContent(); }).catch(() => { /* the dialog works without blocks */ });
+  }).catch(() => { /* Keep the default version when the game isn't installed. */ });
+  loadBlocks(api).then(blocks => {
+    if (session !== newMod.session) return;
+    startBlocks = blocks;
+    renderStartContent();
+  }).catch(error => {
+    if (session === newMod.session) $('#nm-content-hint').textContent = errorText(error);
+  });
 }
 
-async function showNewMod(id) {
+async function showNewMod(id, template) {
+  const previous = location.hash;
   await refreshMods();
-  go(id, 'files');
-  for (let i = 0; i < 80 && !(state.currentId === id && state.overview); i++) await new Promise((r) => setTimeout(r, 50));
-  if (state.currentId !== id || !state.overview) return;
-  const paths = (state.overview.files || []).map((f) => f.path);
-  const entry = ['data.lua', 'control.lua'].find((p) => paths.includes(p));
+  if (location.hash !== previous) return;
+  history.pushState(null, '', `#/${id}/files`);
+  await route();
+  if (state.currentId !== id || !state.overview || state.tab !== 'files') return;
+  const entry = firstModFile(state.overview.files || [], template);
   if (entry) await openFile(entry);
 }
 
 async function submitNewMod(event) {
   event.preventDefault();
-  if (newMod.busy) return;
+  if (newMod.busy || $('#nm-create').disabled) return;
   const name = $('#nm-name').value;
-  const problem = nameProblem(name);
-  if (problem) { updateNameHint(); newModText(problem, {}, true); $('#nm-name').focus(); return; }
-
-  const factorioVersion = newModVersion();
-  if (!factorioVersion) { updateTemplateAvailability(); newModText('newmod.versionInvalid', {}, true); $('#nm-version-custom').focus(); return; }
-  const template = $('#nm-template-list input:checked')?.value;
+  const template = $('#nm-template-list input:checked').value;
   const author = $('#nm-author').value.trim();
   const body = {
-    name,
-    template: template || 'empty',
-    factorioVersion,
+    name, template, author,
+    factorioVersion: newModVersion(),
     title: $('#nm-title').value.trim(),
-    author,
     description: $('#nm-description').value.trim(),
-    content: [...$('#nm-content-list').querySelectorAll('input:checked')].map((i) => i.value),
+    content: [...$('#nm-content-list').querySelectorAll('input:checked')].map(i => i.value),
   };
 
   newMod.busy = true;
-  $('#nm-create').disabled = true;
+  $('#nm-fields').disabled = $('#nm-cancel').disabled = $('#nm-create').disabled = true;
   newModText('dialog.creating');
+  let result;
   try {
-    const result = await api('/api/workspace/new', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    rememberAuthor(author);
-    $('#new-mod-dialog').close();
-    showImportStatus(() => ({ text: t('import.created', { name: result.name, version: result.version, files: t('count.file', { n: result.files }) }) }));
-    await showNewMod(result.id);
+    result = await api('/api/workspace/new', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   } catch (error) {
     if (error instanceof ApiError && error.status === 409) {
       const existing = error.body?.existing;
@@ -1505,23 +1615,62 @@ async function submitNewMod(event) {
       }), true);
     } else if (error instanceof ApiError && error.status === 403) {
       newModText('common.sessionExpired', {}, true);
-    } else if (error.message) {
-      setNewModStatus(() => ({ text: error.message }), true);
     } else {
-      newModText('dialog.createFailed', {}, true);
+      setNewModStatus(() => ({ text: errorText(error) || t('dialog.createFailed') }), true);
     }
+    return;
   } finally {
     newMod.busy = false;
-    $('#nm-create').disabled = false;
+    $('#nm-fields').disabled = $('#nm-cancel').disabled = false;
+    updateCreateButton();
+    if (!result) $('#nm-name').select();
+  }
+  rememberAuthor(author);
+  $('#new-mod-dialog').close();
+  const created = () => t('import.created', { name: result.name, version: result.version, files: t('count.file', { n: result.files }) });
+  showImportStatus(() => ({ text: created() }));
+  try {
+    await showNewMod(result.id, template);
+  } catch (error) {
+    // The folder already exists. Only retry navigation, never repeat the POST.
+    showImportStatus(() => ({
+      text: created() + ' ' + errorText(error),
+      actions: [el('button', { type: 'button', text: t('dialog.open'), onclick: () => go(result.id, 'files') })],
+    }));
   }
 }
 
 $('#new-mod').addEventListener('click', openNewModDialog);
-$('#nm-name').addEventListener('input', () => { updateNameHint(); setNewModStatus(null); });
-$('#nm-version').addEventListener('change', () => { updateTemplateAvailability(); setNewModStatus(null); if (!$('#nm-version-custom').hidden) $('#nm-version-custom').focus(); });
-$('#nm-version-custom').addEventListener('input', () => { updateTemplateAvailability(); setNewModStatus(null); });
+$('#nm-form').addEventListener('input', () => setNewModStatus(null));
+$('#nm-title').addEventListener('input', suggestName);
+$('#nm-name').addEventListener('input', () => { newMod.manual = true; updateNameHint(true); });
+$('#nm-portal').addEventListener('change', event => {
+  try { localStorage.setItem(PORTAL_CHECK_KEY, event.target.checked ? 'on' : 'off'); } catch { /* session only */ }
+  updatePortalCheck();
+});
+$('#nm-portal-retry').addEventListener('click', () => {
+  checkPortalId('');
+  updatePortalCheck();
+  $('#nm-name').focus();
+});
+$('#new-mod-dialog').addEventListener('close', () => checkPortalId(''));
+$('#nm-auto').addEventListener('click', () => {
+  newMod.manual = false;
+  setNewModStatus(null);
+  suggestName();
+  $('#nm-name').focus();
+});
+$('#nm-version').addEventListener('change', () => {
+  newMod.versionChanged = true;
+  updateTemplateAvailability();
+  if (!$('#nm-version-custom').hidden) $('#nm-version-custom').focus();
+});
+$('#nm-version-custom').addEventListener('input', updateTemplateAvailability);
+$('#nm-template-list').addEventListener('change', updateTemplateAvailability);
+$('#nm-content-list').addEventListener('change', updateBlockCount);
 $('#nm-form').addEventListener('submit', submitNewMod);
 $('#nm-cancel').addEventListener('click', () => $('#new-mod-dialog').close());
+$('#new-mod-dialog').addEventListener('cancel', event => { if (newMod.busy) event.preventDefault(); });
 
 // ---------------------------------------------------------------- startup
 
@@ -1530,7 +1679,7 @@ $('#mod-search').addEventListener('input', (e) => { state.modFilter = e.target.v
 // ---------------------------------------------------------------- updates
 
 const updateView = createUpdateView({ el, api, notice: $('#update-notice'), chip: $('#studio-version'),
-  hasUnsaved: () => editorTabs.hasDirty() || localeView.hasUnsaved() });
+  hasUnsaved: () => editorTabs.hasDirty() || localeView.hasUnsaved() || blocksView.hasUnsaved() });
 
 // ---------------------------------------------------------------- language
 
@@ -1550,7 +1699,7 @@ function rerender() {
   editorTabs.retranslate();
   actionBar.retranslate();
   contentDialog.retranslate();
-  renderStartContent();
+  renderTemplates();
   bottom.retranslate();
   searchPanel.retranslate();
   palette.retranslate();

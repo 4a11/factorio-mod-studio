@@ -5,7 +5,7 @@
 **为 [Factorio](https://factorio.com) 模组作者打造的本地工作台。** 创建模组、在游戏之前发现它的错误、翻译它、打包干净的发行版，
 并用隔离的模组组合试运行——可以在独立的应用窗口中、命令行中或浏览器中操作。一切都在你自己的电脑上运行，与你常用的代码编辑器并行使用。
 
-> **早期版本（[0.4.0](https://github.com/4a11/factorio-mod-studio/releases/tag/v0.4.0)）。** 逻辑已有测试覆盖；`smoke` 已在 Linux（CI）上用 Factorio 1.1、2.0 和 2.1 验证，`run` 已在 Windows 上用 2.1 验证；macOS 尚未验证。非常欢迎反馈和错误报告。
+> **早期版本（[0.5.0](CHANGELOG.md#050)）。** 逻辑已有测试覆盖；`smoke` 已在 Linux（CI）上用 Factorio 1.1、2.0 和 2.1 验证，`run` 已在 Windows 上用 2.1 验证；macOS 尚未验证。非常欢迎反馈和错误报告。
 > 桌面应用已在 Windows 和 Linux（已在 Fedora 45 + KDE Plasma 上验证）上可用；macOS 版本已构建，但尚未验证。
 > 非官方社区项目，与 Wube Software 无关。“Factorio”是 Wube Software Ltd. 的商标。
 >
@@ -64,19 +64,20 @@
 
 
 **0.5：发布流程**
-- [ ] 一步完成版本号提升和更新日志条目（`fmstudio bump patch|minor|major`）
-- [ ] 上传到 Factorio 模组门户（可选，使用你自己的 API 密钥）
-- [ ] 现成的 GitHub Actions 工作流（`fmstudio init --ci`）：每次 push 时检查、打包并进行冒烟测试
-- [ ] “构建”页：选择配置、额外模组和存档；可对比的运行历史
+- [x] 一步完成版本号提升和更新日志条目（`fmstudio bump patch|minor|major`）
+- [x] 上传到 Factorio 模组门户（可选，使用你自己的 API 密钥）
+- [x] 现成的 GitHub Actions 工作流（`fmstudio init --ci`）：每次 push 时检查、打包并进行冒烟测试
+- [x] “构建”页：选择配置、额外模组和存档；可对比的运行历史
 
 **0.6：图形**
 - [ ] 工作室内的精灵图编辑器：创建和编辑图标与精灵图，并直接在工作室中制作动画（帧、精灵表、实时预览）
 
-**0.7：Blender**
-- [ ] 开发 Factorio Mod Studio 与 Blender 的集成
+**0.7：模组界面**
+- [ ] 添加独立的**界面**选项卡，内置基于 [Factorio Menu Designer](https://github.com/echochamber/factorio-menu-designer) 的设计器。可从**文件**选项卡打开 `.fui.lua` 布局。
+- [ ] 支持预览和校验布局、编辑属性以及在导出前查看生成的 Lua 代码。在 Factorio 中测试菜单。
 
-**0.8：世界**
-- [ ] 地图编辑器：新的星球与地表、生物群系（通过 autoplace 和噪声表达式决定哪些地块、装饰物、资源和敌人出现在哪里）以及地图生成设置，并可预览生成的地形
+**0.8：Blender**
+- [ ] 添加 Blender 适配器，从 Blender 模型渲染物品图标和建筑动画精灵图，并将它们导入模组。
 
 **0.9：模组集合与依赖关系**
 - [ ] 保存包含各模组确切版本的配置，并在空白工作区中还原该集合。
@@ -88,8 +89,9 @@
 - [ ] 列出已测试的操作系统和 Factorio 版本组合、macOS 启动测试结果，以及可视化编辑器支持的原型。
 
 **以后**
+- 公开的插件 SDK 和插件市场
+- 地图编辑器：新的星球与地表、生物群系（通过 autoplace 和噪声表达式决定哪些地块、装饰物、资源和敌人出现在哪里）以及地图生成设置，并可预览生成的地形
 - 通过独立的补丁模组调整平衡，并可查看其 Lua 代码。
-- 在工作室中运行为 [FactorioTest](https://mods.factorio.com/mod/factorio-test) 编写的测试
 - 基于同一 API 的编辑器扩展（VS Code）
 
 ## 为什么

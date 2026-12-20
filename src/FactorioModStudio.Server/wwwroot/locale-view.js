@@ -10,6 +10,7 @@
 // re-attach it (it redraws the whole mod page on live updates) without losing unsaved edits.
 // Mod content (keys, strings) is untrusted: it is only ever set with textContent / value / attributes, never as HTML.
 
+import { idOf, draftRow, containsText, metrics, checkSaved, tableChanged } from '/locale-logic.js';
 import { t, getLanguage } from '/i18n.js';
 import { compare, extract } from '/locale-placeholders.js';
 
@@ -20,18 +21,17 @@ const RELOAD_DELAY_MS = 300;
 const STATUS_MS = 5000; // how long "Saved" / "Created" stay in the save bar
 const TOKEN_LABEL_LIMIT = 48;
 
-const idOf = (section, key) => `${section}\u0000${key}`;
 const enc = encodeURIComponent;
 
 /**
- * @param {{ api: (url: string, options?: object) => Promise<any>, el: (tag: string, props?: object, ...children: any[]) => HTMLElement }} host
+ * @param {{ api: (url: string, options?: object) => Promise<any>, el: (tag: string, props?: object, ...children: any[]) => HTMLElement, openFile: (path: string, line?: number) => Promise<boolean> }} host
  */
 // The locale folders Factorio itself ships (data/base/locale): picking one of these avoids "es" where the game wants "es-ES".
 const FACTORIO_LANGUAGES = ['af', 'ar', 'be', 'bg', 'ca', 'cs', 'da', 'de', 'el', 'eo', 'es-ES', 'et', 'eu', 'fa', 'fi', 'fil', 'fr',
   'fy-NL', 'ga-IE', 'he', 'hr', 'hu', 'id', 'is', 'it', 'ja', 'ka', 'kk', 'ko', 'lt', 'lv', 'nl', 'no', 'pl', 'pt-BR', 'pt-PT', 'ro',
   'ru', 'sk', 'sl', 'sq', 'sr', 'sv-SE', 'th', 'tr', 'uk', 'vi', 'zh-CN', 'zh-TW'];
 
-export function createLocaleView({ api, el }) {
+export function createLocaleView({ api, el, openFile }) {
   const s = {
     modId: null,
     editable: false,
@@ -51,7 +51,8 @@ export function createLocaleView({ api, el }) {
     loading: false,
     error: null, // server text
     seq: 0,
-    own: new Set(), // revisions produced by our own saves
+    pending: false, // watcher change during a foreground operation
+    filteredOpen: new Map(),
     reloadTimer: 0,
     statusTimer: 0,
   };
@@ -92,7 +93,10 @@ export function createLocaleView({ api, el }) {
 
   refs.filter = el('div', { class: 'locale-filters', role: 'group', 'data-testid': 'locale-filter' });
   refs.search = withPlaceholder(el('input', { type: 'search', class: 'locale-search', 'data-testid': 'locale-search', autocomplete: 'off', spellcheck: 'false' }), 'locale.search');
-  refs.search.addEventListener('input', () => { s.search = refs.search.value; s.limits.clear(); renderRows(); });
+  refs.search.addEventListener('input', () => { s.search = refs.search.value; s.filteredOpen.clear(); s.limits.clear(); renderRows(); });
+  refs.clear = label(el('button', { type: 'button', class: 'files-btn', onclick: clearFilters }), 'files.clear');
+  refs.draft = label(el('span', { class: 'locale-draft small' }), 'locale.draft');
+  refs.saveFirst = label(el('span', { class: 'muted small' }), 'locale.saveFirst');
 
   refs.dirty = el('span', { class: 'locale-dirty', 'data-testid': 'locale-dirty' });
   refs.save = label(el('button', { type: 'button', class: 'primary', 'data-testid': 'locale-save' }), 'locale.save');
@@ -104,7 +108,7 @@ export function createLocaleView({ api, el }) {
 
   refs.conflictText = label(el('span'), 'locale.conflict');
   refs.reload = label(el('button', { type: 'button', 'data-testid': 'locale-reload' }), 'locale.reload');
-  refs.reload.addEventListener('click', () => { refresh(true); });
+  refs.reload.addEventListener('click', discardAll);
   refs.conflict = el('div', { class: 'banner locale-conflict', 'data-testid': 'locale-conflict', role: 'alert' }, refs.conflictText, refs.reload);
 
   refs.noRows = label(el('p', { class: 'muted ov-empty', 'data-testid': 'locale-norows' }), 'locale.noRows');
@@ -120,9 +124,9 @@ export function createLocaleView({ api, el }) {
     refs.dirty, refs.status, el('span', { class: 'locale-savebar-actions' }, refs.discard, refs.save));
 
   refs.main = el('div', { class: 'locale-main' },
-    el('div', { class: 'locale-bar' }, refs.langs, refs.newLang),
-    refs.progress,
-    el('div', { class: 'locale-bar' }, refs.filter, refs.search),
+    el('div', { class: 'locale-bar' }, refs.langs, refs.newLang, refs.saveFirst),
+    el('div', { class: 'locale-bar' }, refs.progress, refs.draft),
+    el('div', { class: 'locale-bar' }, refs.filter, refs.search, refs.clear),
     refs.conflict,
     refs.keysHint,
     refs.table, refs.noRows,
@@ -133,6 +137,10 @@ export function createLocaleView({ api, el }) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 's') return;
     e.preventDefault();
     save();
+  });
+
+  window.addEventListener('beforeunload', e => {
+    if (dirtyCount()) { e.preventDefault(); e.returnValue = ''; }
   });
 
   // New language dialog
@@ -156,6 +164,7 @@ export function createLocaleView({ api, el }) {
     refs.newCodes.replaceChildren(...FACTORIO_LANGUAGES.filter((code) => !existing.has(code))
       .map((code) => el('option', { value: code, label: name(code) })));
   }
+  refs.dialog.addEventListener('cancel', e => { if (s.saving) e.preventDefault(); });
   refs.newCancel.addEventListener('click', () => refs.dialog.close());
   refs.newConfirm.addEventListener('click', createLanguage);
   refs.newCode.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); createLanguage(); } });
@@ -180,34 +189,32 @@ export function createLocaleView({ api, el }) {
     refs.status.classList.toggle('bad', !!spec?.text);
   }
 
-  const percentOf = (l) => (l.total === 0 ? 100 : Math.floor((l.translated * 100) / l.total));
-
-  // Live counts of the filters (placeholder problems follow unsaved edits).
-  function filterCounts() {
-    const rows = s.table?.rows ?? [];
-    return {
-      all: rows.length,
-      untranslated: rows.filter((r) => r.status === 'untranslated').length,
-      identical: rows.filter((r) => r.identical).length,
-      extra: rows.filter((r) => r.status === 'extra').length,
-      problems: rows.filter((r) => problemsOf(r)).length,
-    };
-  }
+  const percentOf = l => l.total ? Math.floor(l.translated * 100 / l.total) : 0;
+  const needle = () => s.search.trim().toLowerCase();
+  const draft = row => draftRow(row, s.edits, isSourceView());
+  const statsOf = () => metrics(s.table?.rows ?? [], s.edits, isSourceView(), needle(), problemsOf);
+  const expanded = () => s.filter === 'all' && !needle() ? s.open : s.filteredOpen;
 
   // Filter chips with counts; empty filters are hidden, except the chosen one (so fixing the last problem does not jump away).
-  function renderFilterOptions() {
+  function renderFilterOptions(counts = statsOf().counts) {
     refs.filter.setAttribute('aria-label', t('locale.filterLabel'));
-    const counts = filterCounts();
+    refs.clear.hidden = s.filter === 'all' && !s.search;
+    refs.search.setAttribute('aria-label', t('locale.search'));
     refs.filter.replaceChildren(...FILTERS.filter((f) => f === 'all' || counts[f] > 0 || s.filter === f).map((f) => el('button', {
       type: 'button', class: `chip proto-chip locale-filter-chip ${f}`, 'data-filter': f, 'aria-pressed': s.filter === f ? 'true' : 'false',
-      onclick: () => { s.filter = f; s.limits.clear(); renderFilterOptions(); renderRows(); },
+      onclick: () => { s.filter = f; s.limits.clear(); s.filteredOpen.clear(); renderRows(); refs.filter.querySelector('[aria-pressed=true]')?.focus(); },
     }, el('span', { text: t(`locale.filter.${f}`) }), el('span', { class: 'ov-count', text: String(counts[f]) }))));
   }
 
-  function renderLanguageSelect() {
+  function renderLanguageSelect(summary) {
     const languages = s.info?.languages ?? [];
     refs.langs.setAttribute('aria-label', t('locale.language'));
-    refs.langs.replaceChildren(...languages.map((l) => {
+    let names;
+    try { names = new Intl.DisplayNames([getLanguage()], { type: 'language' }); } catch { /* codes only */ }
+    refs.langs.replaceChildren(...languages.map(language => {
+      const l = language.code === s.lang ? { ...language, ...summary } : language;
+      let name = '';
+      try { name = names?.of(l.code) ?? ''; } catch { /* custom locale */ }
       const source = l.code === sourceLang();
       const percent = percentOf(l);
       const fill = el('span', { class: 'locale-lang-fill' });
@@ -218,10 +225,11 @@ export function createLocaleView({ api, el }) {
         title: source ? t('locale.sourceOption', { code: l.code }) : t('locale.progress', { percent, translated: l.translated, total: l.total }),
         onclick: () => switchLanguage(l.code),
       },
-      el('span', { class: 'mono', text: l.code }),
+      name && name !== l.code && el('span', { class: 'locale-lang-name', text: name }),
+      el('span', { class: 'mono muted small', text: l.code }),
       source
         ? el('span', { class: 'muted small', text: t('locale.originalTag') })
-        : [el('span', { class: 'locale-lang-pct', text: `${percent}%` }), el('span', { class: 'locale-lang-bar', 'aria-hidden': 'true' }, fill)]);
+        : [el('span', { class: 'locale-lang-pct', text: l.total ? `${percent}%` : '—' }), el('span', { class: 'locale-lang-bar', 'aria-hidden': 'true' }, fill)]);
     }));
   }
 
@@ -238,16 +246,15 @@ export function createLocaleView({ api, el }) {
 
     // Creating a language needs an existing language to copy the file layout from.
     refs.newLang.hidden = !s.editable || (!hasLocale && !!s.info); // read-only: the note above says why nothing can be added
-    refs.newLang.disabled = !s.editable || !hasLocale;
   }
 
-  function renderSummary() {
-    const sum = s.table?.summary;
-    if (!sum) return;
-    const percent = sum.total === 0 ? 100 : Math.floor((sum.translated * 100) / sum.total);
+  function renderSummary(sum) {
+    const percent = percentOf(sum);
     refs.progress.setAttribute('data-percent', String(percent));
     refs.progress.setAttribute('aria-valuenow', String(percent));
-    refs.progressText.textContent = t('locale.progress', { percent, translated: sum.translated, total: sum.total });
+    refs.progressText.textContent = sum.total ? t('locale.progress', { percent, translated: sum.translated, total: sum.total }) : t('locale.noSourceKeys');
+    refs.progress.setAttribute('aria-label', refs.progressText.textContent);
+    refs.progressBar.hidden = !sum.total;
     // Identical rows count as translated on the server; the bar shows them as their own (blue) segment.
     const segments = [['ok', sum.translated - sum.identical, 'locale.legend.translated'], ['identical', sum.identical, 'locale.filter.identical'],
       ['untranslated', sum.untranslated, 'locale.filter.untranslated']];
@@ -261,15 +268,31 @@ export function createLocaleView({ api, el }) {
   function renderControls() {
     const dirty = dirtyCount();
     refs.dirty.textContent = dirty ? t('locale.dirty', { n: dirty }) : '';
-    refs.save.disabled = !s.editable || dirty === 0 || s.saving;
+    refs.saveFirst.hidden = refs.draft.hidden = dirty === 0;
+    refs.newLang.disabled = dirty > 0 || !s.editable || !s.table;
+    refs.main.inert = s.saving;
+    refs.save.disabled = s.conflict || !s.editable || dirty === 0 || s.saving;
     refs.save.title = t('locale.saveTitle');
     refs.discard.disabled = dirty === 0 || s.saving;
     refs.discard.hidden = dirty === 0;
-    refs.save.hidden = dirty === 0 && !s.saving;
-    refs.saveBar.hidden = dirty === 0 && !s.saving && !s.status;
+    refs.save.hidden = dirty === 0;
+    refs.saveBar.hidden = dirty === 0 && !s.status;
     refs.saveBar.classList.toggle('dirty', dirty > 0);
     refs.conflict.hidden = !s.conflict;
-    if (s.table) renderFilterOptions(); // problem counts follow the edits
+  }
+
+  function renderMetrics(stats = statsOf()) {
+    renderLanguageSelect(stats.summary);
+    renderSummary(stats.summary);
+    renderFilterOptions(stats.counts);
+    for (const body of refs.table.tBodies) {
+      const st = stats.sections.get(body.dataset.section);
+      if (!st) continue;
+      const button = body.querySelector('.locale-section-toggle');
+      button.classList.toggle('done', !!st.total && st.done === st.total);
+      button.querySelector('.locale-section-count').textContent = st.total ? st.done + '/' + st.total : '—';
+      button.querySelector('.locale-lang-fill').style.width = percentOf({ total: st.total, translated: st.done }) + '%';
+    }
   }
 
   const problemsOf = (row) => {
@@ -304,6 +327,10 @@ export function createLocaleView({ api, el }) {
     if (ref.area) ref.area.disabled = removing;
     if (ref.remove) ref.remove.textContent = removing ? t('locale.undoRemove') : t('locale.remove');
 
+    const current = draft(row);
+    tr.dataset.status = current.status;
+    ref.identical.hidden = !current.identical;
+    if (ref.marked) ref.marked.hidden = !current.marked;
     const problems = removing ? null : problemsOf(row);
     let warn = slot.querySelector('[data-testid="locale-warn"]');
     if (!problems) { warn?.remove(); return; }
@@ -326,9 +353,11 @@ export function createLocaleView({ api, el }) {
   function setEdit(row, text, area) {
     const id = idOf(row.section, row.key);
     if (text === originalOf(row)) s.edits.delete(id); else s.edits.set(id, text);
+    if (s.status && !s.conflict) setStatus(null);
     if (area && area.value !== text) area.value = text;
     const ref = rowRefs.get(id);
     if (ref) updateRow(ref);
+    renderMetrics();
     renderControls();
   }
 
@@ -343,12 +372,17 @@ export function createLocaleView({ api, el }) {
       'data-testid': 'locale-row', 'data-section': row.section, 'data-key': row.key, 'data-status': row.status,
     });
 
-    // Key cell (the section is the group header; the file and line are in the tooltip)
-    const where = row.targetFile ? `${row.targetFile}:${row.targetLine}` : row.sourceFile;
+    const path = row.targetFile || row.sourceFile;
+    const where = row.targetFile ? path + ':' + row.targetLine : path;
+    const identical = el('span', { class: 'badge info locale-identical', title: t('locale.identicalHint'), text: t('locale.identical') });
+    const marked = row.marked && el('span', { class: 'badge info locale-marked', 'data-testid': 'locale-marked', title: t('locale.markedHint'), text: t('locale.marked') });
     const keyCell = el('td', { class: 'locale-key', 'data-label': t('locale.colKey') },
       el('div', { class: 'mono locale-key-name', title: where || null, text: row.key }),
-      row.identical && el('span', { class: 'badge info locale-identical', title: t('locale.identicalHint'), text: t('locale.identical') }),
-      row.marked && el('span', { class: 'badge info locale-marked', 'data-testid': 'locale-marked', title: t('locale.markedHint'), text: t('locale.marked') }),
+      where && el('button', {
+        type: 'button', class: 'locale-file mono', title: where, 'aria-label': where + ' · ' + row.key,
+        text: where.split('/').slice(1).join('/'), onclick: () => openFile(path, row.targetLine ?? undefined),
+      }),
+      identical, marked,
       row.status === 'extra' && el('span', { class: 'badge warning', title: t('locale.extraHint'), text: t('locale.extra') }));
 
     // Source cell
@@ -384,7 +418,7 @@ export function createLocaleView({ api, el }) {
     });
 
     const slot = el('div', { class: 'locale-slot' });
-    const ref = { tr, area, slot, row, remove: null };
+    const ref = { tr, area, slot, row, identical, marked, remove: null };
 
     const chips = tokens.map((token) => el('button', {
       type: 'button', class: 'chip locale-chip', 'data-testid': 'locale-chip', title: token, disabled: !s.editable,
@@ -405,12 +439,17 @@ export function createLocaleView({ api, el }) {
     if (row.status === 'extra') {
       ref.remove = el('button', {
         type: 'button', class: 'locale-remove', 'data-testid': 'locale-remove', disabled: !s.editable,
-        onclick: () => { if (s.removals.has(id)) s.removals.delete(id); else s.removals.add(id); updateRow(ref); renderControls(); },
+        onclick: () => {
+          if (s.removals.has(id)) s.removals.delete(id); else s.removals.add(id);
+          if (s.status && !s.conflict) setStatus(null);
+          updateRow(ref);
+          renderControls();
+        },
       }, t('locale.remove'));
       actions.push(ref.remove);
     }
 
-    const targetCell = el('td', { class: 'locale-tgt', 'data-label': t('locale.colTarget') },
+    const targetCell = el('td', { class: 'locale-tgt', 'data-label': t(isSourceView() ? 'locale.colSource' : 'locale.colTarget') },
       area,
       chips.length > 0 && el('div', { class: 'locale-chips' }, chips),
       actions.length > 0 && el('div', { class: 'locale-row-actions' }, actions),
@@ -422,24 +461,12 @@ export function createLocaleView({ api, el }) {
     return tr;
   }
 
-  function matches(row) {
-    const id = idOf(row.section, row.key);
-    switch (s.filter) {
-      case 'untranslated': if (row.status !== 'untranslated') return false; break;
-      case 'identical': if (!row.identical) return false; break;
-      case 'extra': if (row.status !== 'extra') return false; break;
-      case 'problems': {
-        const p = problemsOf(row);
-        if (!p) return false;
-        break;
-      }
-      default: break;
-    }
-    const needle = s.search.trim().toLowerCase();
-    if (!needle) return true;
-    const target = s.edits.has(id) ? s.edits.get(id) : (row.target ?? '');
-    return row.section.toLowerCase().includes(needle) || row.key.toLowerCase().includes(needle)
-      || row.source.toLowerCase().includes(needle) || target.toLowerCase().includes(needle);
+  function matches(original) {
+    const row = draft(original);
+    if (!containsText(row, needle())) return false;
+    if (s.filter === 'problems') return !!problemsOf(original);
+    if (s.filter === 'identical') return row.identical;
+    return s.filter === 'all' || row.status === s.filter;
   }
 
   /** The rows that pass the filters, grouped by section in table order: Map section -> rows. */
@@ -453,44 +480,39 @@ export function createLocaleView({ api, el }) {
     return groups;
   }
 
-  /** Progress of every section over all its rows (not only the filtered ones); extra keys do not count. */
-  function sectionStats() {
-    const stats = new Map();
-    for (const row of s.table ? s.table.rows : []) {
-      if (!stats.has(row.section)) stats.set(row.section, { total: 0, done: 0, extra: 0 });
-      const st = stats.get(row.section);
-      if (row.status === 'extra') { st.extra++; continue; }
-      st.total++;
-      if (row.status !== 'untranslated') st.done++;
-    }
-    return stats;
+  function sectionOpen(section, st) {
+    return expanded().get(section) ?? (isSourceView() || s.filter !== 'all' || !!needle() || st.done < st.total || st.extra > 0);
   }
-
-  // A complete section starts collapsed, unless a filter or search is active; a click overrides that until the mod changes.
-  const sectionOpen = (section, st) => (s.open.has(section) ? s.open.get(section) : s.filter !== 'all' || !!s.search.trim() || st.done < st.total || st.extra > 0);
 
   function sectionHeader(section, st, open, shown) {
     const fill = el('span', { class: 'locale-lang-fill' });
-    fill.style.setProperty('width', `${st.total ? Math.floor((st.done * 100) / st.total) : 100}%`);
-    const complete = st.done === st.total;
     return el('tr', { class: 'locale-section-head' }, el('th', { colspan: '3', scope: 'rowgroup' },
       el('button', {
-        type: 'button', class: `locale-section-toggle${complete ? ' done' : ''}`, 'aria-expanded': open ? 'true' : 'false', 'data-testid': 'locale-section',
-        onclick: () => { s.open.set(section, !open); renderRows(); },
+        type: 'button', class: 'locale-section-toggle', 'aria-expanded': open ? 'true' : 'false', 'data-testid': 'locale-section',
+        onclick: () => { expanded().set(section, !open); renderRows(); focusSection(section); },
       },
       el('span', { class: 'files-twisty', 'aria-hidden': 'true', text: open ? '▾' : '▸' }),
       el('span', { class: 'mono', text: `[${section}]` }),
-      el('span', { class: 'locale-section-count', text: `${st.done}/${st.total}` }),
+      el('span', { class: 'locale-section-count' }),
       el('span', { class: 'locale-lang-bar', 'aria-hidden': 'true' }, fill),
       shown < st.total + st.extra && el('span', { class: 'muted small', text: t('locale.sectionShown', { n: shown }) }))));
+  }
+
+  function focusSection(section) {
+    const body = [...refs.table.tBodies].find(b => b.dataset.section === section);
+    body?.querySelector('.locale-section-toggle')?.focus({ preventScroll: true });
   }
 
   function renderRows() {
     rowRefs.clear();
     const groups = visibleGroups();
-    const stats = sectionStats();
+    const stats = statsOf();
+    const headers = refs.thead.rows[0].cells;
+    headers[1].textContent = t('locale.colSource') + ' · ' + (sourceLang() ?? '');
+    headers[2].textContent = t(isSourceView() ? 'locale.colSource' : 'locale.colTarget') + ' · ' + (s.lang ?? '');
+    refs.table.classList.toggle('locale-source-mode', isSourceView());
     const bodies = [...groups].map(([section, rows]) => {
-      const st = stats.get(section);
+      const st = stats.sections.get(section);
       const open = sectionOpen(section, st);
       const limit = s.limits.get(section) ?? CHUNK;
       const rest = rows.length - limit;
@@ -506,26 +528,27 @@ export function createLocaleView({ api, el }) {
     refs.noRows.hidden = groups.size > 0;
     refs.table.hidden = groups.size === 0;
     refs.keysHint.hidden = !s.editable || isSourceView() || groups.size === 0;
+    renderMetrics(stats);
     renderControls();
   }
 
   /** Still needs a translation, counting unsaved edits. */
-  const isOpen = (row) => row.status !== 'extra' && currentOf(row).trim() === '';
+  const isOpen = (row) => draft(row).status === 'untranslated';
 
   /**
    * Moves the focus from `row` to the next (dir 1) or previous (dir -1) visible row that satisfies `want`, opening its section
    * and showing more rows when it is not drawn yet.
    */
   function jump(row, dir, want) {
-    const order = [...visibleGroups().values()].flat();
+    const order = s.table.rows.filter(r => r === row || (matches(r) && !s.removals.has(idOf(r.section, r.key))));
     let i = order.indexOf(row) + dir;
     while (i >= 0 && i < order.length && !want(order[i])) i += dir;
     const target = order[i];
     if (!target) return;
     const id = idOf(target.section, target.key);
-    if (!rowRefs.has(id)) {
-      s.open.set(target.section, true);
-      const index = order.filter((r) => r.section === target.section).indexOf(target);
+    if (!rowRefs.has(id) || !matches(row)) {
+      expanded().set(target.section, true);
+      const index = visibleGroups().get(target.section).indexOf(target);
       if (index >= (s.limits.get(target.section) ?? CHUNK)) s.limits.set(target.section, Math.ceil((index + 1) / CHUNK) * CHUNK);
       renderRows();
     }
@@ -537,25 +560,11 @@ export function createLocaleView({ api, el }) {
 
   function renderAll() {
     renderSections();
-    renderLanguageSelect();
-    renderFilterOptions();
-    renderSummary();
     renderRows();
     renderStatus();
   }
 
   // ------------------------------------------------------------ loading
-
-  function indexTable() {
-    s.byId = new Map();
-    for (const row of s.table?.rows ?? []) s.byId.set(idOf(row.section, row.key), row);
-    // Edits for rows that vanished, or that now equal the stored text, are no longer changes.
-    for (const [id, text] of [...s.edits]) {
-      const row = s.byId.get(id);
-      if (!row || text === originalOf(row)) s.edits.delete(id);
-    }
-    for (const id of [...s.removals]) if (!s.byId.get(id)) s.removals.delete(id);
-  }
 
   const pickLanguage = (info) => {
     const codes = (info.languages ?? []).map((l) => l.code);
@@ -563,113 +572,160 @@ export function createLocaleView({ api, el }) {
     return codes.find((c) => c !== info.sourceLanguage) ?? codes[0] ?? null;
   };
 
-  /** Loads the language list and the current table. `discard` drops local edits (used by "reload" and language switches). */
-  async function refresh(discard = false) {
-    const modId = s.modId;
-    if (!modId) return;
+  function queueRefresh() {
+    if (!s.modId) return;
+    if (s.saving) { s.pending = true; return; }
+    clearTimeout(s.reloadTimer);
+    s.reloadTimer = setTimeout(() => refresh(), RELOAD_DELAY_MS);
+  }
+
+  function caret() {
+    for (const [id, ref] of rowRefs) {
+      if (ref.area === document.activeElement) return { id, start: ref.area.selectionStart, end: ref.area.selectionEnd };
+    }
+    return null;
+  }
+
+  function restoreCaret(position) {
+    if (!position || !root.isConnected) return;
+    const area = rowRefs.get(position.id)?.area;
+    if (!area || document.activeElement !== document.body && document.activeElement !== root) return;
+    area.focus({ preventScroll: true });
+    area.setSelectionRange(position.start, position.end);
+  }
+
+  // Commit a language switch only after reading its table. Foreground operations serialize writes and
+  // defer watcher events. The sequence also invalidates a late response from a previously selected mod.
+  async function refresh({ requested, discard = false, changes, create = false } = {}) {
+    if (!s.modId || s.saving) return;
+    const foreground = !!(requested || discard || changes);
     const seq = ++s.seq;
+    const url = base();
+    let position = caret();
+    let result;
     s.loading = true;
-    let info; let lang = null; let table = null;
-    try {
-      info = await api(base());
-      lang = pickLanguage(info);
-      if (lang) table = await api(`${base()}/${enc(lang)}`);
-    } catch (error) {
-      if (modId !== s.modId || seq !== s.seq) return;
-      s.loading = false;
-      s.error = error.message;
-      renderSections();
-      return;
-    }
-    if (modId !== s.modId || seq !== s.seq) return;
-
-    s.loading = false;
-    s.error = null;
-    s.editable = !!info.editable;
-    const langChanged = lang !== s.lang;
-    const revisionChanged = !s.table || !table || table.revision !== s.table.revision;
-    s.info = info;
-    s.lang = lang;
-
-    if (discard || langChanged) {
-      s.edits.clear();
-      s.removals.clear();
-      s.conflict = false;
-      s.table = table;
-      indexTable();
-      s.limits.clear();
-      s.open.clear();
-      renderAll();
-      return;
-    }
-
-    if (revisionChanged && dirtyCount() > 0 && !s.own.has(table?.revision)) {
-      // Somebody else changed the files while we hold unsaved edits: keep what the user sees and let them decide.
-      s.conflict = true;
-      renderSections();
-      renderLanguageSelect();
+    if (foreground) {
+      clearTimeout(s.reloadTimer);
+      s.saving = true;
+      refs.newConfirm.disabled = refs.newCancel.disabled = refs.newCode.disabled = true;
       renderControls();
-      return;
     }
+    try {
+      if (changes) {
+        result = await api(`${url}/${enc(s.lang)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'If-Match': `"${s.table.revision}"` },
+          body: JSON.stringify({ changes }),
+        });
+      } else if (create) {
+        await api(url, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: requested }),
+        });
+        if (seq !== s.seq) return;
+        refs.dialog.close();
+      }
+      if (seq !== s.seq) return;
+      const info = await api(url);
+      if (seq !== s.seq) return;
+      const lang = requested ?? pickLanguage(info);
+      const table = lang ? await api(`${url}/${enc(lang)}`) : null;
+      if (seq !== s.seq) return;
+      if (lang && (!info.languages.some(l => l.code === lang) || table.language !== lang || table.sourceLanguage !== info.sourceLanguage)) {
+        if (dirtyCount()) s.conflict = true;
+        throw new Error(t('locale.conflict'));
+      }
 
-    if (revisionChanged) {
+      s.error = null;
+      const changed = lang !== s.lang || tableChanged(s.table, table);
+      const check = changes && checkSaved(table, result.revision, changes);
+      if (check && !check.verified) {
+        s.conflict = true;
+        setStatusText(t('locale.unverified'));
+        return;
+      }
+      if (!foreground && dirtyCount() && changed) {
+        s.conflict = true;
+        return;
+      }
+      if (!foreground) position = caret();
+      const switched = lang !== s.lang;
+      s.info = info;
+      s.editable = !!info.editable;
+      if (!foreground && !changed && s.table) {
+        renderLanguageSelect(statsOf().summary);
+        return;
+      }
+
+      if (foreground) {
+        s.edits.clear();
+        s.removals.clear();
+        s.status = null;
+      }
+      if (switched || discard) {
+        s.limits.clear();
+        s.open.clear();
+        s.filteredOpen.clear();
+      }
+      if (switched) {
+        s.filter = 'all';
+        s.search = refs.search.value = '';
+        position = null;
+      }
+      s.lang = lang;
       s.table = table;
       s.conflict = false;
-      indexTable();
+      s.byId = new Map((table?.rows ?? []).map(row => [idOf(row.section, row.key), row]));
+      if (position && s.byId.has(position.id)) expanded().set(s.byId.get(position.id).section, true);
       renderAll();
-    } else {
-      s.table = table ?? s.table; // same files; the summary and memory suggestions may still differ
-      renderSections();
-      renderLanguageSelect();
-      renderSummary();
+      if (check?.remaining.length) {
+        const keys = check.remaining.map(r => `[${r.section}] ${r.key} (${r.targetFile}:${r.targetLine})`).join(', ');
+        setStatusText(t('locale.duplicates', { keys }));
+      } else if (changes) {
+        const { added, updated, removed } = result;
+        setStatus('locale.saved', { n: added + updated + removed, added, updated, removed });
+      } else if (create) setStatus('locale.created', { code: lang });
+    } catch (error) {
+      if (seq !== s.seq) return;
+      if (create && refs.dialog.open) {
+        showNewError(error.status === 409 ? t('files.uploadExists', { name: requested }) : error.message);
+      } else if (result) { s.conflict = true; setStatusText(t('locale.unverified')); }
+      else if (changes && error.status === 409) { s.conflict = true; setStatus(null); }
+      else if (changes) setStatusText(error.message);
+      else s.error = error.message;
+    } finally {
+      if (seq === s.seq) {
+        s.loading = s.saving = false;
+        refs.newConfirm.disabled = refs.newCancel.disabled = refs.newCode.disabled = false;
+        renderSections();
+        renderControls();
+        restoreCaret(position);
+        if (s.pending) { s.pending = false; queueRefresh(); }
+      }
     }
   }
 
-  async function switchLanguage(code) {
-    if (code === s.lang) return;
-    if (dirtyCount() > 0 && !confirm(t('locale.discardConfirm'))) return;
-    s.lang = code;
-    s.status = null;
-    await refresh(true);
+  function switchLanguage(code) {
+    if (code === s.lang || s.saving) return;
+    if (dirtyCount() && !confirm(t('locale.discardConfirm'))) return;
+    refresh({ requested: code });
   }
 
-  // ------------------------------------------------------------ saving
-
-  async function save() {
-    if (s.saving || !s.editable || !s.table) return;
-    const ids = [...new Set([...s.edits.keys(), ...s.removals])];
-    if (!ids.length) return;
-
-    const changes = ids.map((id) => {
+  function save() {
+    if (s.saving || s.conflict || !s.editable || !s.table || !dirtyCount()) return;
+    const changes = [...new Set([...s.edits.keys(), ...s.removals])].map(id => {
       const row = s.byId.get(id);
       return { section: row.section, key: row.key, value: s.removals.has(id) ? null : s.edits.get(id) };
     });
-
-    s.saving = true;
-    renderControls();
-    try {
-      const result = await api(`${base()}/${enc(s.lang)}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'If-Match': `"${s.table.revision}"` },
-        body: JSON.stringify({ changes }),
-      });
-      s.own.add(result.revision);
-      for (const id of ids) { s.edits.delete(id); s.removals.delete(id); }
-      s.conflict = false;
-      setStatus('locale.saved', { n: result.added + result.updated + result.removed, added: result.added, updated: result.updated, removed: result.removed });
-      s.saving = false;
-      await refresh();
-    } catch (error) {
-      if (error.status === 409) { s.conflict = true; setStatus(null); }
-      else setStatusText(error.message);
-    } finally {
-      s.saving = false;
-      renderControls();
-    }
+    refresh({ changes });
   }
 
   function discardAll() {
     if (s.saving) return;
+    if (s.conflict) {
+      if (!dirtyCount() || confirm(t('locale.discardConfirm'))) refresh({ discard: true });
+      return;
+    }
     s.edits.clear();
     s.removals.clear();
     setStatus(null);
@@ -693,26 +749,19 @@ export function createLocaleView({ api, el }) {
     refs.newError.hidden = false;
   }
 
-  async function createLanguage() {
+  function createLanguage() {
+    if (s.saving || dirtyCount() || !s.editable) return;
     const code = refs.newCode.value.trim();
     if (!CODE_PATTERN.test(code)) { showNewError(t('locale.newInvalid')); return; }
-    refs.newConfirm.disabled = true;
-    try {
-      await api(base(), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code }),
-      });
-    } catch (error) {
-      showNewError(error.message);
-      refs.newConfirm.disabled = false;
-      return;
-    }
-    refs.newConfirm.disabled = false;
-    refs.dialog.close();
-    s.lang = code;
-    await refresh(true);
-    setStatus('locale.created', { code });
+    refresh({ requested: code, create: true });
+  }
+
+  function clearFilters() {
+    s.filter = 'all';
+    s.search = refs.search.value = '';
+    s.filteredOpen.clear();
+    s.limits.clear();
+    if (s.table) renderAll();
   }
 
   // ------------------------------------------------------------ public surface
@@ -728,7 +777,9 @@ export function createLocaleView({ api, el }) {
     s.byId = new Map();
     s.edits.clear();
     s.removals.clear();
-    s.own.clear();
+    s.pending = false;
+    s.filteredOpen.clear();
+    refs.newConfirm.disabled = refs.newCancel.disabled = refs.newCode.disabled = false;
     rowRefs.clear();
     s.limits.clear();
     s.open.clear();
@@ -747,6 +798,7 @@ export function createLocaleView({ api, el }) {
 
   return {
     element: root,
+    clearFilters,
 
     /** Called every time the tab is drawn. Loads the mod's translations when it is a different mod than before. */
     show(modId, editable) {
@@ -767,11 +819,7 @@ export function createLocaleView({ api, el }) {
     reset,
 
     /** Locale files of the current mod changed on disk (or the watcher lost track): reload quietly unless that would lose edits. */
-    onExternalChange() {
-      if (!s.modId || s.saving) return;
-      clearTimeout(s.reloadTimer);
-      s.reloadTimer = setTimeout(() => { refresh(); }, RELOAD_DELAY_MS);
-    },
+    onExternalChange: queueRefresh,
 
     /** Interface language changed: redraw every translated text in place. */
     retranslate() {

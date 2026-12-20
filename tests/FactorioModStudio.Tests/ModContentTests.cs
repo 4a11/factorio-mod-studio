@@ -265,9 +265,9 @@ public class ModContentTests
     public void NewMod_WithContent_ForAnOlderGame_OrAnUnknownBlock_IsNotCreated()
     {
         using var parent = new TempDir();
-        var old = Assert.Throws<ScaffoldException>(() => ModScaffolder.Create(new ScaffoldRequest("old", FactorioVersion: "1.1", Content: new[] { "car" }), parent.Path));
+        var old = Assert.Throws<ScaffoldException>(() => ModScaffolder.Create(new ScaffoldRequest("old-mod", FactorioVersion: "1.1", Content: new[] { "car" }), parent.Path));
         Assert.Equal(ScaffoldError.UnsupportedVersion, old.Kind);
-        var unknown = Assert.Throws<ScaffoldException>(() => ModScaffolder.Create(new ScaffoldRequest("odd", FactorioVersion: "2.0", Content: new[] { "dragon" }), parent.Path));
+        var unknown = Assert.Throws<ScaffoldException>(() => ModScaffolder.Create(new ScaffoldRequest("odd-mod", FactorioVersion: "2.0", Content: new[] { "dragon" }), parent.Path));
         Assert.Equal(ScaffoldError.UnknownTemplate, unknown.Kind);
         Assert.Empty(Directory.EnumerateFileSystemEntries(parent.Path));
     }

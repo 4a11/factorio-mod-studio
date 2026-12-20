@@ -20,7 +20,6 @@ const READONLY_LINE_LIMIT = 8000;
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const extensionOf = (path) => path.split('.').pop().toLowerCase();
-const baseName = (path) => path.slice(path.lastIndexOf('/') + 1);
 
 /** Spans for text[from, to) coloured by `tokens`; ranges in `marks` (sorted, disjoint) additionally get the problem underline.
  *  `st` carries the token/mark cursors so consecutive calls (one per line) stay linear. */
@@ -75,6 +74,9 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
   const revertBtn = $('#viewer-revert');
   const closeBtn = $('#viewer-close');
   const backBtn = $('#viewer-back');
+  const positionEl = el('div', { class: 'editor-position', hidden: true });
+  const footer = el('div', { class: 'editor-footer' }, statusEl, positionEl);
+  body.after(footer);
   let parked = false; // the viewer is hidden but its tabs are kept (the "Back" button on small screens)
   const app = $('.app');
 
@@ -89,8 +91,25 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
 
   // ------------------------------------------------------------ status line, banner, header
 
+  function renderPosition() {
+    const area = active?.area;
+    positionEl.hidden = !area;
+    if (!area) return;
+    const caret = area.selectionDirection === 'backward' ? area.selectionStart : area.selectionEnd;
+    const text = area.value;
+    const line = caretLine(active, caret);
+    const column = caret - (caret ? text.lastIndexOf('\n', caret - 1) : -1);
+    const selection = area.selectionEnd - area.selectionStart;
+    const format = extensionOf(active.path).toUpperCase();
+    positionEl.textContent = [
+      t('editor.position', { line, column }), selection && t('editor.selected', { n: selection }),
+      format, 'UTF-8', active.path.toLowerCase() === 'control.lua' && text.length <= HIGHLIGHT_LIMIT && 'Ctrl+Space',
+    ].filter(Boolean).join('   ·   ');
+  }
+
   function renderStatus() {
     const spec = active?.statusSpec;
+    footer.hidden = !spec && !active?.area;
     statusEl.textContent = !spec ? '' : spec.key ? t(spec.key, spec.params) : spec.text;
   }
   function setStatus(tab, key, params) {
@@ -107,8 +126,8 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
     bannerEl.hidden = !spec;
     if (!spec) { bannerEl.replaceChildren(); return; }
     bannerEl.replaceChildren(el('span', { text: t(spec.key, spec.params) }), ...(spec.conflict ? [
-      el('button', { type: 'button', text: t('editor.loadDisk'), onclick: () => reloadFromDisk(active, true) }),
-      el('button', { type: 'button', text: t('editor.overwrite'), onclick: () => overwriteWithMine(active) })] : []));
+      ...(!active.missing ? [el('button', { type: 'button', text: t('editor.loadDisk'), onclick: revert })] : []),
+      el('button', { type: 'button', text: t(active.missing ? 'editor.restore' : 'editor.overwrite'), onclick: () => overwriteWithMine(active) })] : []));
   }
   function setBanner(tab, key, params, conflict = false) {
     tab.bannerSpec = key ? { key, params, conflict } : null;
@@ -121,28 +140,34 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
     problemsBtn.textContent = t('count.problem', { n: count });
   }
 
+  function updateActions() {
+    const dirty = isDirty(active);
+    saveBtn.disabled = !dirty || !!active?.conflict || !!active?.saving;
+    revertBtn.disabled = !dirty || !!active?.saving || !!active?.missing || !!active?.unavailable || active?.bannerSpec?.key === 'editor.encoding';
+    for (const button of bannerEl.querySelectorAll('button')) button.disabled = !!active?.saving;
+  }
+
   function renderHeader() {
     const text = active?.kind === 'text';
     saveBtn.hidden = !text;
     revertBtn.hidden = !text;
-    const dirty = isDirty(active);
-    saveBtn.disabled = !dirty;
-    revertBtn.disabled = !dirty;
-    titleEl.textContent = active ? active.titleText : '';
+    titleEl.textContent = titleEl.title = active?.path || '';
+    renderPosition();
     renderProblemsButton();
     renderStatus();
     renderBanner();
+    updateActions();
   }
 
   // ------------------------------------------------------------ tab strip
 
   const tabLabel = (tab) => {
-    const name = baseName(tab.path);
-    if (tabs.some((other) => other !== tab && baseName(other.path) === name)) {
-      const parts = tab.path.split('/');
-      return parts.slice(-2).join('/');
+    const parts = tab.path.split('/');
+    for (let depth = 1; depth < parts.length; depth++) {
+      const suffix = parts.slice(-depth).join('/');
+      if (!tabs.some(other => other !== tab && (other.path === suffix || other.path.endsWith('/' + suffix)))) return suffix;
     }
-    return name;
+    return tab.path;
   };
 
   function updateTabEl(tab) {
@@ -151,6 +176,7 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
     node.setAttribute('aria-selected', tab === active ? 'true' : 'false');
     node.tabIndex = tab === active ? 0 : -1;
     node.dataset.dirty = isDirty(tab) ? 'true' : 'false';
+    node.dataset.conflict = String(tab.conflict);
     if (tab.missing) node.dataset.missing = 'true'; else delete node.dataset.missing;
     node.setAttribute('aria-label', isDirty(tab) ? t('ui.tabs.tabDirty', { path: tab.path }) : tab.path);
     node.querySelector('.etab-close').setAttribute('aria-label', t('ui.tabs.close', { path: tab.path }));
@@ -260,7 +286,7 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
   /** Closes one tab; a tab with unsaved changes asks first (unless `force`). Returns whether it was closed. */
   function closeTab(tab, force = false) {
     if (!tab || !tabs.includes(tab)) return true;
-    if (!force && isDirty(tab) && !confirm(t('editor.discardConfirm'))) return false;
+    if (!force && isDirty(tab) && !confirm(tab.path + '\n\n' + t('editor.discardConfirm'))) return false;
     const wasActive = tab === active;
     disposeTab(tab);
     if (wasActive) {
@@ -276,6 +302,7 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
   /** Hides the viewer without closing anything; `reveal` brings it back with all tabs. */
   function park() {
     if (viewer.hidden || tabs.length === 0) return;
+    saveView(active);
     viewer.hidden = true;
     app.classList.remove('with-viewer');
     parked = true;
@@ -291,7 +318,7 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
 
   /** Closes every tab and hides the viewer. One confirmation covers all unsaved tabs. Returns false when the user chose to stay. */
   function closeViewer(force = false) {
-    if (!force && anyDirty() && !confirm(t('editor.discardConfirm'))) return false;
+    if (!force && anyDirty() && !confirm(t('editor.discardAll') + '\n\n' + tabs.filter(isDirty).map(tab => tab.path).join('\n'))) return false;
     for (const tab of tabs.slice()) disposeTab(tab);
     hideViewer();
     onChange();
@@ -385,6 +412,9 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
 
   function scheduleLint(tab, delay = LINT_DELAY_MS) {
     clearTimeout(tab.lintTimer);
+    tab.lintSeq++;
+    tab.lintAbort?.abort();
+    if (tab.diags.length) setDiagnostics(tab, []);
     if (!tab.area || !tab.lua) return;
     tab.lintScheduled = true;
     tab.lintTimer = setTimeout(() => { tab.lintScheduled = false; runLint(tab); }, delay);
@@ -417,11 +447,10 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
     updateEditorState(tab);
   }
 
-  function caretLine(tab) {
-    const { area } = tab;
-    const caret = area.selectionStart;
+  function caretLine(tab, caret = tab.area.selectionStart) {
+    const text = tab.area.value;
     let line = 1;
-    for (let i = area.value.indexOf('\n'); i >= 0 && i < caret; i = area.value.indexOf('\n', i + 1)) line++;
+    for (let i = text.indexOf('\n'); i >= 0 && i < caret; i = text.indexOf('\n', i + 1)) line++;
     return line;
   }
 
@@ -436,17 +465,20 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
     if (tab.kind !== 'text' || !tab.area) return;
     const dirty = isDirty(tab);
     if (tab === active) {
-      saveBtn.disabled = !dirty;
-      revertBtn.disabled = !dirty;
+      updateActions();
+      renderPosition();
     }
     if (tab.wasDirty !== dirty) { tab.wasDirty = dirty; updateTabEl(tab); onChange(); }
-    if (tab.conflict) return;
+    if (tab.saving) return setStatus(tab, 'editor.saving');
+    if (tab.conflict) return setStatus(tab, tab.missing || tab.unavailable ? 'editor.notSaved' : 'editor.changedOnDisk');
+    if (dirty && tab.bannerSpec?.key === 'editor.saveFailed') return setStatus(tab, 'editor.notSaved');
     const diagnostic = caretDiagnostic(tab);
     if (diagnostic) setStatusText(tab, diagnostic); // validator text: shown as received
     else setStatus(tab, dirty ? 'editor.unsaved' : 'editor.saved');
   }
 
   function afterTextChange(tab) {
+    if (!isDirty(tab) && tab.bannerSpec?.key === 'editor.saveFailed' && !tab.conflict) setBanner(tab, null);
     syncGutter(tab);
     scheduleHighlight(tab);
     scheduleLint(tab);
@@ -466,7 +498,7 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
   /** Puts the caret / selection at (line, column[, length]) and scrolls it into view. The tab must be visible. */
   function placeCaret(tab, line, column, length) {
     const { area } = tab;
-    if (!area || !line) return;
+    if (!area || !line || tab !== active || tab.closed) return;
     const { start, end, at } = offsetOf(area.value, line, column || 1);
     area.focus();
     if (column) area.setSelectionRange(at, length ? Math.min(at + length, end) : at);
@@ -516,6 +548,7 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
       class: 'editor', wrap: 'off', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off', 'aria-label': t('editor.ariaLabel', { path: tab.path }),
     });
     area.value = text;
+    area.setSelectionRange(0, 0);
     // Highlight layer: a <pre> under the transparent textarea with identical metrics. Only .lua files get colours.
     const hl = el('pre', { class: 'hl', 'aria-hidden': 'true' });
     const hints = el('div', { class: 'editor-completion', hidden: true });
@@ -710,12 +743,12 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
     return el('div', { class: 'viewer-msg', 'data-tk': key, 'data-tp': JSON.stringify(params), text: t(key, params) });
   }
 
-  function newTab(path, line) {
+  function newTab(path) {
     const tab = {
       id: ++seq, path, modId: getModId(), kind: 'loading', etag: null, original: '', conflict: false, missing: false, closed: false,
       area: null, gutter: null, hl: null, wrap: null, lua: false, diags: [], diagLines: new Set(), diagCursor: -1,
       lintTimer: 0, lintSeq: 0, lintAbort: null, hlFrame: 0, statusSpec: null, bannerSpec: null, wasDirty: false,
-      titleText: line ? `${path}:${line}` : path, lastActive: 0, view: null, pending: null,
+      lastActive: 0, view: null, pending: null,
       pane: el('div', { class: 'editor-pane', role: 'tabpanel', 'data-testid': 'editor-pane', 'data-path': path, hidden: true }),
     };
     tab.tabEl = makeTabEl(tab);
@@ -735,17 +768,20 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
     const { path, modId } = tab;
     const extension = extensionOf(path);
     const url = fileUrl(path);
-    const stale = () => tab.closed || modId !== getModId();
+    const stale = () => tab.closed || modId !== getModId() || path !== tab.path;
     tab.pane.replaceChildren(viewerMsg('viewer.loading'));
 
-    if (IMAGE_EXT.includes(extension)) {
-      tab.kind = 'image';
-      tab.pane.replaceChildren(el('div', { class: 'viewer-image' }, el('img', { alt: path, src: `${url}&v=${Date.now()}` })));
-      return true;
-    }
-    if (AUDIO_EXT.includes(extension)) {
-      tab.kind = 'audio';
-      tab.pane.replaceChildren(el('div', { class: 'viewer-msg' }, el('audio', { controls: true, src: url })));
+    if (IMAGE_EXT.includes(extension) || AUDIO_EXT.includes(extension)) {
+      const image = IMAGE_EXT.includes(extension);
+      tab.kind = image ? 'image' : 'audio';
+      const media = image ? el('img', { alt: path }) : el('audio', { controls: true });
+      media.addEventListener('error', () => {
+        if (!stale() && tab.pane.contains(media)) {
+          tab.pane.replaceChildren(viewerMsg(image ? 'resources.noPreview' : 'resources.soundError'));
+        }
+      }, { once: true });
+      tab.pane.replaceChildren(el('div', { class: image ? 'viewer-image' : 'viewer-msg' }, media));
+      media.src = image ? `${url}&v=${Date.now()}` : url;
       return true;
     }
 
@@ -761,7 +797,10 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
       if (stale()) return false;
       const etag = response.headers.get('ETag');
 
-      if (isEditable() && EDITABLE_EXT.includes(extension)) {
+      const unsupported = response.headers.get('X-FMS-Read-Only') === 'encoding';
+      setBanner(tab, unsupported ? 'editor.encoding' : null);
+      if (!unsupported && isEditable() && EDITABLE_EXT.includes(extension)) {
+        if (!etag) throw new Error('Missing ETag');
         tab.kind = 'text';
         Object.assign(tab, { etag, conflict: false });
         tab.pane.replaceChildren(buildEditor(tab, text));
@@ -805,7 +844,7 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
       if (quiet) return false;
       tab.kind = 'error';
       tab.pane.replaceChildren(viewerMsg('viewer.cannotShow', { message: error.message }));
-      return true;
+      return false;
     }
   }
 
@@ -819,18 +858,23 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
     const existing = tabs.find((tab) => tab.path === path && tab.modId === getModId());
     if (existing) {
       if (activateTab) { if (parked) reveal(); activate(existing); }
+      if (existing.kind === 'error') {
+        existing.kind = 'loading';
+        existing.loading = load(existing, { line, column, length });
+        return existing.loading;
+      }
       if (line) {
         if (existing.kind === 'loading') existing.pending = { line, column, length };
         else jump(existing, line, column, length);
       }
-      return true;
+      return existing.kind === 'loading' ? existing.loading : true;
     }
     if (!makeRoom()) {
       if (active) setStatus(active, 'ui.tabs.limit', { max: MAX_TABS });
       return false;
     }
 
-    const tab = newTab(path, line);
+    const tab = newTab(path);
     tabs.push(tab);
     strip.append(tab.tabEl);
     body.append(tab.pane);
@@ -838,124 +882,164 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
     if (activateTab || !active) activate(tab); else updateAllTabEls();
     onChange();
 
-    const ok = await load(tab, { line, column, length, quiet });
+    tab.loading = load(tab, { line, column, length, quiet });
+    const ok = await tab.loading;
     if (!ok && !tab.closed && quiet) { closeTab(tab, true); return false; }
     if (tab.closed) return false;
     if (tab === active) renderHeader();
     if (tab.pendingMark && tab === active) { markReadonlyLine(tab, tab.pendingMark); tab.pendingMark = 0; }
     onChange();
-    return true;
+    if (tab.checkAgain) { tab.checkAgain = false; void reloadFromDisk(tab); }
+    return ok;
   }
 
   // ------------------------------------------------------------ saving and external changes
 
   async function save(tab = active, overwrite = false) {
-    if (!tab || tab.closed || tab.kind !== 'text' || tab.saving || !isDirty(tab)) return;
-    if (tab.conflict && !overwrite) return;
+    if (!tab || tab.closed || tab.unavailable || tab.kind !== 'text' || tab.saving || tab.modId !== getModId()) return;
+    if (!overwrite && (!isDirty(tab) || tab.conflict || tab.missing)) return;
     const { modId, path } = tab;
     const content = tab.area.value;
+    const stale = () => tab.closed || tab.unavailable || tab.path !== path || modId !== getModId();
     tab.saving = true;
+    tab.readSeq = (tab.readSeq || 0) + 1;
+    updateEditorState(tab);
     setStatus(tab, 'editor.saving');
     try {
+      let etag = tab.etag;
       if (overwrite) {
         const response = await fetch(fileUrl(path));
-        if (tab.closed) return;
+        if (stale()) return;
         if (!response.ok && response.status !== 404) throw new Error(response.statusText || String(response.status));
-        const etag = response.ok ? response.headers.get('ETag') : null;
+        etag = response.ok ? response.headers.get('ETag') : null;
         if (response.ok && !etag) throw new Error('Missing ETag');
-        await write(etag);
-      } else {
-        await write(tab.etag);
-      }
-    } catch (error) {
-      if (tab.closed) return;
-      setStatus(tab, 'editor.notSaved');
-      if (error.status === 409) tab.conflict = true;
-      if (tab.conflict) setBanner(tab, 'editor.conflict', {}, true);
-      else setBanner(tab, 'editor.saveFailed', { message: error.message });
-    } finally {
-      tab.saving = false;
-    }
-
-    async function write(etag) {
+        // A second external edit requires a new decision, including delete/recreate.
+        if (etag !== tab.diskTag) {
+          showConflict(tab, etag);
+          return;
+        }
+      } else if (!etag) throw new Error('Missing ETag');
       const result = await api(`/api/mods/${encodeURIComponent(modId)}/file?path=${encodeURIComponent(path)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'text/plain; charset=utf-8', ...(etag ? { 'If-Match': etag } : { 'If-None-Match': '*' }) },
         body: content,
       });
-      if (tab.closed) return;
+      if (stale()) return;
+      if (!result?.etag) throw new Error('Missing ETag');
       tab.etag = result.etag;
       tab.original = content;
       tab.conflict = false;
       tab.missing = false;
+      tab.diskTag = undefined;
       setBanner(tab, null);
-      updateEditorState(tab);
       updateTabEl(tab);
       onSaved();
+    } catch (error) {
+      if (stale()) return;
+      if (error.status === 409) showConflict(tab, error.body?.etag);
+      else if (error.status === 428) {
+        tab.checkAgain = true;
+        setBanner(tab, 'editor.saveFailed', { message: error.message }, tab.conflict);
+      }
+      else setBanner(tab, 'editor.saveFailed', { message: error.message }, tab.conflict);
+    } finally {
+      tab.saving = false;
+      if (!tab.closed) {
+        updateEditorState(tab);
+        if (tab.checkAgain) { tab.checkAgain = false; await reloadFromDisk(tab); }
+      }
     }
   }
 
   async function overwriteWithMine(tab) {
+    if (!tab?.conflict || tab.unavailable || tab.saving || !confirm(t(tab.missing ? 'editor.restoreConfirm' : 'editor.overwriteConfirm', { path: tab.path }))) return;
     await save(tab, true);
+  }
+
+  function showConflict(tab, tag) {
+    tab.diskTag = tag;
+    tab.missing = tag === null;
+    tab.conflict = tab.kind === 'text';
+    updateTabEl(tab);
+    setBanner(tab, tab.missing ? 'editor.deleted' : 'editor.conflict', {}, tab.conflict);
+    updateEditorState(tab);
   }
 
   async function reloadFromDisk(tab, force = false) {
     if (!tab || tab.closed || tab.modId !== getModId()) return;
+    if (tab.unavailable && !isEditable()) return;
+    if (tab.saving || tab.kind === 'loading') { tab.checkAgain = true; return; }
     const { path } = tab;
-    const original = tab.original;
     const beforeReload = tab.area?.value;
+    const seq = tab.readSeq = (tab.readSeq || 0) + 1;
+    const stale = () => tab.closed || tab.readSeq !== seq || tab.modId !== getModId() || tab.path !== path;
     try {
       const response = await fetch(fileUrl(path));
-      if (tab.closed) return;
+      if (stale()) return;
       if (response.status === 404) {
-        tab.missing = true;
-        updateTabEl(tab);
-        setBanner(tab, 'editor.deleted');
+        tab.unavailable = false;
+        showConflict(tab, null);
         return;
       }
-      if (!response.ok) return;
+      if (!response.ok) throw new Error(response.statusText || String(response.status));
       const etag = response.headers.get('ETag');
-      if (!force && etag === tab.etag && !tab.missing) return; // our own save, or nothing really changed
-      if (tab.kind === 'loading') return; // the first load is still running and will see the current file
-
-      if (tab.kind !== 'text') { // read-only view, image, audio or an error: just draw it again
+      tab.unavailable = false;
+      if (!force && etag && etag === tab.etag) {
+        if (tab.bannerSpec?.key === 'editor.reloadFailed') setBanner(tab, null);
+        if (tab.missing || tab.conflict) {
+          tab.missing = tab.conflict = false;
+          setBanner(tab, null);
+          updateTabEl(tab);
+          updateEditorState(tab);
+        }
+        return;
+      }
+      if (tab.kind !== 'text') {
         tab.missing = false;
+        setBanner(tab, null);
         updateTabEl(tab);
-        const keep = tab.view;
-        await load(tab, {});
-        tab.view = keep;
+        await load(tab);
         if (tab === active) renderHeader();
         return;
       }
-      if (!force && isDirty(tab)) {
-        tab.conflict = true;
-        setBanner(tab, 'editor.conflict', {}, true);
-        setStatus(tab, 'editor.changedOnDisk');
+      if (!etag) throw new Error('Missing ETag');
+      if (response.headers.get('X-FMS-Read-Only') === 'encoding') {
+        showConflict(tab, etag);
+        setBanner(tab, 'editor.encoding');
         return;
       }
+      if (!force && isDirty(tab)) { showConflict(tab, etag); return; }
       const text = await response.text();
-      if (tab.closed || tab.saving || tab.original !== original || tab.area.value !== beforeReload) return;
-      const top = tab.area.scrollTop;
-      tab.area.value = text;
-      tab.original = tab.area.value;
+      if (stale()) return;
+      const { area } = tab;
+      if (area.value !== beforeReload) {
+        if (etag !== tab.etag) showConflict(tab, etag);
+        return;
+      }
+      const { scrollTop, scrollLeft, selectionStart, selectionEnd, selectionDirection } = area;
+      area.value = text;
+      area.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      area.scrollTop = scrollTop;
+      area.scrollLeft = scrollLeft;
+      tab.original = area.value;
       tab.etag = etag;
-      tab.conflict = false;
-      tab.missing = false;
+      tab.conflict = tab.missing = false;
+      tab.diskTag = undefined;
       updateTabEl(tab);
       setBanner(tab, null);
       afterTextChange(tab);
-      tab.area.scrollTop = top;
       if (!force) setStatus(tab, 'editor.reloaded');
-    } catch { /* transient; the next event retries */ }
+    } catch (error) {
+      if (!stale() && (force || !tab.conflict)) setBanner(tab, 'editor.reloadFailed', { message: error.message }, tab.conflict);
+    }
   }
 
   async function revert() {
     const tab = active;
-    if (!tab || !isDirty(tab) || !confirm(t('editor.revertConfirm'))) return;
-    tab.area.value = tab.original;
-    tab.conflict = false;
-    setBanner(tab, null);
-    afterTextChange(tab);
+    if (!tab?.area || tab.saving || (!isDirty(tab) && !tab.conflict)) return;
+    if (tab.unavailable) return;
+    if (isDirty(tab) && !confirm(tab.path + '\n\n' + t(tab.conflict ? 'editor.discardConfirm' : 'editor.revertConfirm'))) return;
+    await reloadFromDisk(tab, true);
   }
 
   // ------------------------------------------------------------ events
@@ -981,21 +1065,24 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
   }
 
   document.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented) return;
+    if (e.defaultPrevented || e.isComposing || viewer.hidden || !active || modalOpen()) return;
+    if (!viewer.contains(e.target) && e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key;
-    if (key === 'Escape' && !viewer.hidden && active && !modalOpen()) { closeTab(active); return; }
+    if (key === 'Escape') { closeTab(active); return; }
     if (!mod || e.altKey) return;
-    if (key.toLowerCase() === 's' && !e.shiftKey && active?.kind === 'text') { e.preventDefault(); save(); return; }
-    if (viewer.hidden || !active || modalOpen()) return;
-    if (key.toLowerCase() === 'w' && !e.shiftKey) { e.preventDefault(); closeTab(active); }
+    if ((e.code === 'KeyS' || key.toLowerCase() === 's') && !e.shiftKey && active?.kind === 'text') { e.preventDefault(); save(); return; }
+    if ((e.code === 'KeyW' || key.toLowerCase() === 'w') && !e.shiftKey) { e.preventDefault(); closeTab(active); }
     else if (key === 'Tab') { e.preventDefault(); cycle(e.shiftKey ? -1 : 1); }
     else if (key === 'PageDown') { e.preventDefault(); cycle(1); }
     else if (key === 'PageUp') { e.preventDefault(); cycle(-1); }
   });
 
   document.addEventListener('selectionchange', () => {
-    if (active?.area && document.activeElement === active.area && active.diags.length) updateEditorState(active);
+    if (active?.area && document.activeElement === active.area) {
+      if (active.diags.length) updateEditorState(active);
+      else renderPosition();
+    }
   });
 
   window.addEventListener('beforeunload', (e) => { if (anyDirty()) { e.preventDefault(); e.returnValue = ''; } });
@@ -1008,9 +1095,11 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
     const { area } = tab;
     const edit = quickFixEdit(area.value, issue);
     if (!edit) return false;
+    const expected = area.value.slice(0, edit.start) + edit.value + area.value.slice(edit.end);
     area.focus();
     area.setSelectionRange(edit.start, edit.end);
     if (!document.execCommand?.('insertText', false, edit.value)) return false;
+    if (area.value !== expected) return false;
     if (edit.caret !== undefined) area.setSelectionRange(edit.caret, edit.caret);
     return true;
   }
@@ -1029,7 +1118,7 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
     paths: () => tabs.map((tab) => tab.path),
     activePath: () => active?.path ?? null,
     activeKind: () => active?.kind ?? null,
-    canSave: () => active?.kind === 'text',
+    canSave: () => !viewer.hidden && isDirty(active) && !active.conflict && !active.saving,
     isOpen: () => !viewer.hidden && tabs.length > 0,
     park,
     reveal,
@@ -1046,12 +1135,12 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
         const next = tab.path === from ? to : tab.path.startsWith(`${from}/`) ? to + tab.path.slice(from.length) : null;
         if (next === null) continue;
         tab.path = next;
-        tab.titleText = next;
+        if (tab.kind === 'loading') tab.loading = load(tab);
         tab.pane.dataset.path = next;
         tab.tabEl.dataset.path = next;
         tab.tabEl.setAttribute('title', next);
         tab.area?.setAttribute('aria-label', t('editor.ariaLabel', { path: next }));
-        if (tab.area) { tab.lua = extensionOf(next) === 'lua'; scheduleHighlight(tab); }
+        if (tab.area) { tab.lua = extensionOf(next) === 'lua'; scheduleHighlight(tab); scheduleLint(tab, 0); void reloadFromDisk(tab); }
         changed = true;
       }
       if (!changed) return;
@@ -1072,6 +1161,17 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
       if (tab) reloadFromDisk(tab);
     },
 
+    onModUnavailable() {
+      for (const tab of tabs) {
+        tab.readSeq = (tab.readSeq || 0) + 1;
+        tab.unavailable = tab.conflict = true;
+        tab.missing = false;
+        setBanner(tab, 'content.unavailable');
+        updateTabEl(tab);
+        updateEditorState(tab);
+      }
+    },
+
     /** The change feed lost events: look at every open file again. */
     onResync() {
       for (const tab of tabs.slice()) reloadFromDisk(tab);
@@ -1080,6 +1180,7 @@ export function createEditorTabs({ api, el, getModId, isEditable, fileUrl, insta
     /** The interface language changed: translated texts are redrawn in place; editors are never recreated. */
     retranslate() {
       updateAllTabEls();
+      renderPosition();
       renderStatus();
       renderBanner();
       renderProblemsButton();

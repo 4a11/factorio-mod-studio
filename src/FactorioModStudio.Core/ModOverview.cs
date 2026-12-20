@@ -27,10 +27,17 @@ public sealed record ModFileEntry(string Path, long Size, string Category, strin
 public sealed record BlockSummary(string File, string? Title, IReadOnlyList<string> Prototypes, bool Old = false,
     string? Id = null, string? Kind = null, string? Category = null, string? CopyOf = null);
 
+/// <summary>Values known from the source, without simulating inherited or computed properties.</summary>
+public sealed record PrototypeDetails(double? StackSize, double? InventorySize, double? MaxHealth, double? CraftingSpeed,
+    bool MissingName = false);
+
 public sealed record PrototypeInfo(string Type, string Name, string? DisplayName, string? Icon, string File, int Line)
 {
     /// <summary>A Factorio icon path in another mod, such as __base__/graphics/icons/iron-plate.png.</summary>
     public string? ExternalIcon { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PrototypeDetails? Details { get; init; }
 
     /// <summary>For a copy of an existing prototype (table.deepcopy, the building blocks): the original's name. The copy has the
     /// original's values except what the file changes, so the recipe of a copied recipe is often not known here.</summary>
@@ -70,6 +77,10 @@ public sealed record ModOverview(
     IReadOnlyList<ValidationIssue> Issues,
     IReadOnlyList<string> Notes)
 {
+    /// <summary>Relative directory paths requested for the editable file tree, including empty folders.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Folders { get; init; }
+
     public IReadOnlyList<DependencyStatus> DependencyStatuses { get; init; } = Array.Empty<DependencyStatus>();
 
     /// <summary>Per-language key counts, "en" first, then alphabetical. Missing/extra are relative to the default language.</summary>

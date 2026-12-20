@@ -24,13 +24,21 @@ public static class ModInspector
         "equipment-name", "tile-name", "virtual-signal-name", "item-group-name"
     };
 
-    public static ModOverview Inspect(string modDirectory, bool validate = true)
+    public static ModOverview Inspect(string modDirectory, bool validate = true) =>
+        Inspect(modDirectory, validate, includeFolders: false);
+
+    public static ModOverview Inspect(string modDirectory, bool validate, bool includeFolders) =>
+        Inspect(modDirectory, validate, includeFolders, prototypeDetails: false);
+
+    public static ModOverview Inspect(string modDirectory, bool validate, bool includeFolders, bool prototypeDetails)
     {
         var root = Path.GetFullPath(modDirectory);
         var notes = new List<string>();
 
         var info = ReadSummary(root, out var modName);
-        var relativePaths = ModFiles.Enumerate(root);
+        var folders = includeFolders ? new List<string>() : null;
+        var relativePaths = ModFiles.Enumerate(root, null, folders);
+        folders?.Sort(StringComparer.Ordinal);
 
         var references = ModReferences.Analyze(root, modName, relativePaths);
 
@@ -83,6 +91,9 @@ public static class ModInspector
                 var localIcon = modName is not null && icon?.StartsWith(prefix, StringComparison.Ordinal) == true;
                 prototypes.Add(new PrototypeInfo(raw.Type, raw.Name, display, localIcon ? icon![prefix.Length..] : null, file.Path, raw.Line)
                 {
+                    Details = prototypeDetails ? new PrototypeDetails(
+                        raw.Table.Number("stack_size"), raw.Table.Number("inventory_size"),
+                        raw.Table.Number("max_health"), raw.Table.Number("crafting_speed")) : null,
                     CopyOf = raw.CopyOf,
                     ExternalIcon = !localIcon && icon?.StartsWith("__", StringComparison.Ordinal) == true ? icon : null
                 });
@@ -100,6 +111,18 @@ public static class ModInspector
         // Broken asset paths and requires (FMS030-032) come from the validator, which runs the same ModReferences analysis.
         var issues = validate ? ModValidator.Validate(root).Issues : Array.Empty<ValidationIssue>();
 
+        if (prototypeDetails)
+        {
+            var missing = issues.Where(i => i.Code == "FMS042" && i.NameTarget.HasValue)
+                .Select(i => (i.File, i.Line, i.NameTarget)).ToHashSet();
+            for (var index = 0; index < prototypes.Count && missing.Count > 0; index++)
+            {
+                var p = prototypes[index];
+                if (missing.Contains((p.File, p.Line, (p.Type, p.Name))))
+                    prototypes[index] = p with { Details = p.Details! with { MissingName = true } };
+            }
+        }
+
         return new ModOverview(
             info,
             files,
@@ -111,6 +134,7 @@ public static class ModInspector
             issues,
             notes)
         {
+            Folders = folders,
             LocaleCoverage = LocaleChecker.Coverage(root),
             Blocks = blocks.OrderBy(b => b.File, StringComparer.Ordinal).ToList()
         };

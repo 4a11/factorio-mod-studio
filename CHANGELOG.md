@@ -5,6 +5,56 @@ versions are the tags on GitHub, and the same `fmstudio` versions are on [NuGet]
 
 ## [Unreleased]
 
+## [0.5.0]
+
+You can now test the ZIP you plan to publish. In **Build**, preview the version and changelog, pack the mod, then choose **Test ZIP**. Studio runs the archive in an isolated Factorio profile and checks its SHA-256 again before upload.
+
+For the same check in a terminal, run `fmstudio smoke --pack --json`. To add it to GitHub Actions, run `fmstudio init --ci` from your repository root.
+
+**Compatibility** — New mods require a 4–49 character ID. Existing projects keep their IDs. See the changes below for additional API fields and cancellation behavior.
+
+### Added
+- **Build → Recover** checks interrupted publications against the portal and lets authors resend the exact tested ZIP without changing the version or changelog.
+- **Build → Publish → First publication** previews a new portal page and its tested ZIP, checks the ID and records the result separately from updates.
+- **Build → Publish** uploads a tested ZIP to an existing Factorio mod listing after review. Run history records the outcome without the API key or temporary upload URL.
+- `fmstudio bump patch|minor|major` updates the mod version and changelog together. Use `--dry-run` to preview the entry.
+- `fmstudio init --ci` generates a GitHub Actions workflow for validation and `fmstudio smoke --pack`. The latter builds and tests a ZIP and includes its filename and SHA-256 in the JSON report.
+- **Build → Test ZIP** runs a specific packaged mod in an isolated Factorio profile and records its SHA-256 in run history. The build panel flags edited sources, missing files and replaced archives.
+- **Build → Run history** keeps local summaries across restarts. Compare two runs of the same kind to see changes in diagnostics, duration, game and mod versions, profiles and dependencies.
+- **Build → Launch profile** lets you select a project profile, extra mods and a save. The studio checks dependencies and launches Factorio with its own local data and a copy of the map.
+- **Build → Prepare release** previews version and changelog edits for a workspace mod. Apply saves the reviewed files locally and checks for external edits first.
+- New mod checks the exact ID on mods.factorio.com after a pause in typing. If the ID is taken, you can choose from up to three checked alternatives. You can disable the lookup and work offline.
+
+### Changed
+- On Windows, **Show in Explorer** selects the ZIP from the pack result or the archive card. Build shows why ZIP testing or publishing is unavailable.
+- Quick Open now sits below the mod search field in the sidebar and shows its keyboard shortcut.
+- Release readiness buttons sit beside their messages and move below them in narrow windows.
+- Release checks flag duplicate changelog versions and point to the repeated entry. Invalid version digits now produce a validation error even in CLI JSON mode.
+- Packing skips `.env` and `.env.*` files and uses a separate temporary file for each build, preserving existing temporary files.
+- Smoke tests keep map generation isolated when the benchmark uses a custom config and include errors written only to its reported log, even when the file system rounds its timestamp down.
+- Run in Factorio and Quick try now read the log from the data folder reported by the game, including profiles with a custom `--config`. This prevents a different installation's log from hiding errors.
+- Build jobs keep the profile busy and report cancellation only after the process runner confirms the stop. The cancel endpoint returns HTTP 504 if confirmation takes longer than 10 seconds. Polling still reports the actual outcome.
+- The CLI accepts Lua comment text in mod metadata and block titles, reports empty paths as usage errors, and names `--channel` when the selected update channel is invalid.
+- The code editor shows caret and selection details, distinguishes matching file names and confirms conflict resolution. It keeps drafts during workspace interruptions, reloads the actual file on revert, and offers create-only recovery for missing files.
+- Text saves check the content revision and final byte limit. Concurrent editor saves cannot both replace the same revision with different content. Non-UTF-8 files open read-only to avoid lossy conversion.
+- Build restores recent results and flags archives and game runs that completed with errors. Packing despite errors is a one-time choice. The tab warns about unsaved files and replaced ZIPs, distinguishes incompatible Factorio versions and keeps cancelled tests separate from failures.
+- Problems filters match exact files and rules from the row menu. Search reveals folded results and updates severity counts. Missing files are marked, and available quick fixes open as drafts for review.
+- Localization shows draft progress, search counts and links to locale files. It protects pending edits when switching or creating languages, checks saved values and points out remaining duplicate definitions.
+- Resources opens a gallery with a folder view, path and prototype search, and links to all direct icon users. Switching projects clears stale filters. Short audio clips show fractional seconds. Hiding a playing sound stops it. Resources and the file viewer report media preview errors.
+- Blocks now puts properties first and links each prototype to its Lua line. Property input keeps keyboard focus, and drafts stay with their blocks when switching views. Saving checks the file version again after writing. A conflicting change keeps the draft for review. Rename disables the previous preview as soon as the ID changes.
+- Prototypes opens with cards grouped by internal name. Cards show known properties, recipe inputs and outputs, a copy ID button and links to Lua declarations and generated blocks. By type remains available. The optional `prototypeDetails=true` overview query leaves the default API and CLI output unchanged.
+- Prototypes clears stale filters when switching mods, identifies FMS042 warnings on shared lines and distinguishes data.raw references from confirmed changes. Copied recipes flag values determined in Lua.
+- Files keeps empty workspace folders visible after reload, reveals the result of a write, and clears stale filters on switching mods. By type retains unused badges, expanded groups and keyboard access. `GET /api/mods/{id}?includeFolders=true` optionally adds `folders` for editable mods. The default response is unchanged.
+- Overview lists outstanding release checks first and groups passed checks in an expandable list. Its cards open the matching Lua files, prototypes, resources, translations or issue severity even after an earlier search. Entry point descriptions follow the interface language. The Problems panel refreshes changed messages even when the issue count stays the same. A successful Pack refreshes ZIP readiness without a page reload.
+- Creating a mod through Studio, `fmstudio new` or `POST /api/workspace/new` now requires a 4–49 character ID (previously 1–100). The overview API appends an `id-length` check to `readiness` with the current length in `count`. Existing projects keep their IDs.
+- New mod suggests an editable folder ID from the display title, shows the destination, groups optional settings and keeps selections when switching Factorio versions. The runtime template opens `control.lua` after creation.
+
+### Fixed
+- `fmstudio ui --factorio <path>` now makes the game available for launches and ZIP tests on a clean installation. The installation list and environment API can report `cli` as a source for this session only.
+- Concurrent editor saves on Windows now return the new revision to competing writers instead of occasionally reporting an access error during file replacement.
+- Smoke tests now require a non-empty generated save and confirmation that Factorio ran the requested number of ticks. Errors recorded only in the isolated game log also fail the test.
+- Overview warns about invalid thumbnails, empty translated names or descriptions and unreadable or outdated ZIP contents, including deleted files and changes with preserved timestamps.
+
 ## [0.4.0] - 2026-12-02
 
 The Lua editor now offers Factorio API completion and event help in `control.lua`. Problems can apply undoable fixes,
@@ -298,7 +348,8 @@ The first release.
   tool on NuGet.
 - README translations of the introduction in the 7 other interface languages.
 
-[Unreleased]: https://github.com/4a11/factorio-mod-studio/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/4a11/factorio-mod-studio/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/4a11/factorio-mod-studio/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/4a11/factorio-mod-studio/compare/v0.3.4...v0.4.0
 [0.3.4]: https://github.com/4a11/factorio-mod-studio/compare/v0.3.2...v0.3.4
 [0.3.2]: https://github.com/4a11/factorio-mod-studio/compare/v0.3.1...v0.3.2

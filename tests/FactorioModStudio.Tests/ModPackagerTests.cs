@@ -6,6 +6,32 @@ namespace FactorioModStudio.Tests;
 
 public class ModPackagerTests
 {
+    [Fact]
+    public void ArchiveZip_ComparesNamesAndBytesAndRejectsTampering()
+    {
+        using var mod = Fixtures.ValidMod();
+        using var dist = new TempDir();
+        var result = ModPackager.PackTracked(mod.Path, dist.Path, false, out var zip);
+        Assert.NotNull(zip);
+        Assert.Equal("my-mod", zip.ReadInfo(dist.Path).Name);
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(result.ArchivePath!))), zip.Sha256);
+        mod.Write(".env", "ignored");
+        Assert.True(zip.MatchesSources(mod.Path, dist.Path));
+        var path = mod.Combine("data.lua");
+        var bytes = File.ReadAllBytes(path);
+        var time = File.GetLastWriteTimeUtc(path);
+        File.WriteAllBytes(path, new byte[bytes.Length]);
+        File.SetLastWriteTimeUtc(path, time);
+        Assert.False(zip.MatchesSources(mod.Path, dist.Path));
+        File.WriteAllBytes(path, bytes);
+        Assert.True(zip.MatchesSources(mod.Path, dist.Path));
+        File.Move(path, mod.Combine("renamed.lua"));
+        Assert.False(zip.MatchesSources(mod.Path, dist.Path));
+        File.AppendAllText(result.ArchivePath!, "changed");
+        Assert.Throws<FmsException>(() => zip.ReadInfo(dist.Path));
+        Assert.Throws<FmsException>(() => (zip with { Name = "../" + zip.Name }).ReadInfo(dist.Path));
+    }
+
     private static List<string> EntryNames(string zipPath)
     {
         using var zip = ZipFile.OpenRead(zipPath);
@@ -52,6 +78,34 @@ public class ModPackagerTests
         Assert.DoesNotContain(names, n => n.Contains("fmstudio.json"));
         Assert.DoesNotContain(names, n => n.Contains("dist/"));
         Assert.Contains("my-mod_1.2.3/locale/en/strings.cfg", names);
+    }
+
+    [Fact]
+    public void Pack_SkipsEnvironmentFiles_AndKeepsOrdinaryAssets()
+    {
+        using var mod = Fixtures.ValidMod();
+        using var output = new TempDir();
+        mod.Write(".env", "test");
+        mod.Write("scripts/.ENV.local", "test");
+        mod.Write("scripts/environment.lua", "return {}");
+        var names = EntryNames(ModPackager.Pack(mod.Path, output.Path).ArchivePath!);
+        Assert.DoesNotContain(names, n => n.Contains("/.env", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("my-mod_1.2.3/scripts/environment.lua", names);
+    }
+
+    [Fact]
+    public void Pack_PreservesExistingTemporaryFiles_AndPriorArchiveOnFailure()
+    {
+        using var mod = Fixtures.ValidMod();
+        using var output = new TempDir();
+        var temp = output.Write("my-mod_1.2.3.zip.tmp", "other work");
+        var path = ModPackager.Pack(mod.Path, output.Path).ArchivePath!;
+        Assert.Equal("other work", File.ReadAllText(temp));
+        var bytes = File.ReadAllBytes(path);
+        mod.Write("data.lua", "icon = \"__my-mod__/missing.png\"\n");
+        Assert.False(ModPackager.Pack(mod.Path, output.Path).Success);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.Equal(2, Directory.GetFiles(output.Path).Length);
     }
 
     [Fact]

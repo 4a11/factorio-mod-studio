@@ -19,16 +19,20 @@ public static class ProfileBuilder
     private static readonly HashSet<string> Dlc = new() { "elevated-rails", "quality", "space-age" };
     private const string PreservedFile = "mod-settings.dat";
 
-    public static PreparedProfile Prepare(ProjectContext context, string profileName)
+    public static PreparedProfile Prepare(ProjectContext context, string profileName) =>
+        Prepare(context, profileName, null);
+
+    internal static PreparedProfile Prepare(ProjectContext context, string profileName, DependencyResolution? resolved, bool hasRecycler = false,
+        PackedArchive? archive = null, ModInfo? packedInfo = null)
     {
         var profile = context.GetProfile(profileName);
 
         var modDir = context.ModDirectory;
         var infoPath = Path.Combine(modDir, "info.json");
-        if (!File.Exists(infoPath)) throw new FmsException($"info.json not found in \"{modDir}\".");
+        if (archive is null && !File.Exists(infoPath)) throw new FmsException($"info.json not found in \"{modDir}\".");
 
         ModInfo info;
-        try { info = ModInfo.Load(infoPath); }
+        try { info = packedInfo ?? ModInfo.Load(infoPath); }
         catch (JsonException ex) { throw new FmsException($"info.json is not valid JSON: {ex.Message}", ex); }
 
         if (info.Name is null || !ModVersion.TryParse(info.Version, out var version))
@@ -36,9 +40,7 @@ public static class ProfileBuilder
 
         var warnings = new List<string>();
         var sourceDir = context.ModsSourceDirectory;
-        var available = sourceDir is not null ? ModSource.Scan(sourceDir) : new List<AvailableMod>();
-
-        var resolution = DependencyResolver.Resolve(info, available, profile.Mods);
+        var resolution = resolved ?? DependencyResolver.Resolve(info, sourceDir is null ? [] : ModSource.Scan(sourceDir), profile.Mods);
         if (resolution.Error is not null) throw new FmsException(resolution.Error);
         var dlcRequested = resolution.Bundled.ToList();
         var toCopy = resolution.Mods;
@@ -54,10 +56,16 @@ public static class ProfileBuilder
         Directory.CreateDirectory(modsDir);
         CleanModsDirectory(modsDir);
 
-        CopyProjectMod(modDir, Path.Combine(modsDir, $"{info.Name}_{version}"), context.StateDirectory);
-        foreach (var mod in toCopy) CopyAvailableMod(mod, modsDir);
+        if (archive is null) CopyProjectMod(modDir, Path.Combine(modsDir, $"{info.Name}_{version}"), context.StateDirectory);
+        else archive.CopyTo(Path.Combine(context.Root, "dist"), modsDir);
+        foreach (var mod in toCopy)
+        {
+            if (resolved is not null && mod.IsDirectory)
+                CopyProjectMod(mod.Path, Path.Combine(modsDir, $"{mod.Name}_{mod.Version}"), context.StateDirectory);
+            else CopyAvailableMod(mod, modsDir, archive is null);
+        }
 
-        WriteModList(Path.Combine(modsDir, "mod-list.json"), enabled, info.FactorioVersion, dlcRequested);
+        WriteModList(Path.Combine(modsDir, "mod-list.json"), enabled, info.FactorioVersion, dlcRequested, hasRecycler);
 
         return new PreparedProfile(profileName, profileDir, modsDir, enabled, warnings);
     }
@@ -82,12 +90,12 @@ public static class ProfileBuilder
         }
     }
 
-    private static void CopyAvailableMod(AvailableMod mod, string modsDir)
+    private static void CopyAvailableMod(AvailableMod mod, string modsDir, bool overwrite)
     {
         var name = Path.GetFileName(mod.Path);
         var target = Path.Combine(modsDir, name);
         if (mod.IsDirectory) CopyTree(mod.Path, target);
-        else File.Copy(mod.Path, target, overwrite: true);
+        else File.Copy(mod.Path, target, overwrite);
     }
 
     private static void CopyTree(string source, string destination)
@@ -99,7 +107,7 @@ public static class ProfileBuilder
             CopyTree(dir, Path.Combine(destination, Path.GetFileName(dir)));
     }
 
-    private static void WriteModList(string path, IReadOnlyList<string> enabled, string? factorioVersion, IReadOnlyList<string> dlcRequested)
+    private static void WriteModList(string path, IReadOnlyList<string> enabled, string? factorioVersion, IReadOnlyList<string> dlcRequested, bool hasRecycler)
     {
         using var stream = File.Create(path);
         using var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true });
@@ -108,6 +116,7 @@ public static class ProfileBuilder
         writer.WriteStartArray("mods");
 
         foreach (var name in enabled) WriteEntry(writer, name, true);
+        if (hasRecycler && !enabled.Contains("recycler")) WriteEntry(writer, "recycler", false);
 
         // Factorio 2.x and later list the bundled DLC mods explicitly; disable the ones the profile did not ask for.
         if (factorioVersion is not null && int.TryParse(factorioVersion.Split('.')[0], out var major) && major >= 2)

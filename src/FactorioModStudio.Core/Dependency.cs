@@ -15,7 +15,7 @@ public enum DependencyKind
 public sealed record Dependency(DependencyKind Kind, string Name, string? Operator, ModVersion? Version)
 {
     private static readonly Regex Pattern = new(
-        @"^\s*(?<prefix>\(\?\)|[!?~])?\s*(?<name>[^<>=\s][^<>=]*?)\s*(?:(?<op><=|>=|<|>|=)\s*(?<ver>\d+\.\d+\.\d+))?\s*$",
+        @"^\s*(?<prefix>\(\?\)|[!?~+])?\s*(?<name>[^<>=\s][^<>=]*?)\s*(?:(?<op><=|>=|<|>|=)\s*(?<ver>\d+\.\d+\.\d+))?\s*$",
         RegexOptions.Compiled);
 
     private static readonly Regex NamePattern = new(@"^[A-Za-z0-9_\- ]+$", RegexOptions.Compiled);
@@ -43,13 +43,13 @@ public sealed record Dependency(DependencyKind Kind, string Name, string? Operat
         var kind = m.Groups["prefix"].Value switch
         {
             "!" => DependencyKind.Incompatible,
-            "?" => DependencyKind.Optional,
+            "?" or "+" => DependencyKind.Optional,
             "(?)" => DependencyKind.HiddenOptional,
             "~" => DependencyKind.NoLoadOrder,
             _ => DependencyKind.Required
         };
 
-        dependency = new Dependency(kind, name, op, version);
+        dependency = new Dependency(kind, name, op, version) { Recommended = m.Groups["prefix"].Value == "+" };
         return true;
     }
 
@@ -69,12 +69,14 @@ public sealed record Dependency(DependencyKind Kind, string Name, string? Operat
         };
     }
 
+    internal bool Recommended { get; init; }
+
     public override string ToString()
     {
         var prefix = Kind switch
         {
             DependencyKind.Incompatible => "! ",
-            DependencyKind.Optional => "? ",
+            DependencyKind.Optional => Recommended ? "+ " : "? ",
             DependencyKind.HiddenOptional => "(?) ",
             DependencyKind.NoLoadOrder => "~ ",
             _ => ""

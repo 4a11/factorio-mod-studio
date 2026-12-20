@@ -13,6 +13,9 @@ public sealed record ValidationIssue(Severity Severity, string Code, string Mess
     public PathCaseFix? PathCaseFix { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocaleKeyFix? LocaleKeyFix { get; init; }
+
+    // Distinguish prototypes declared on the same line without parsing diagnostic text.
+    internal (string Type, string Name)? NameTarget { get; init; }
 }
 
 public sealed class ValidationResult
@@ -266,6 +269,9 @@ public static class ModValidator
 
         foreach (var entry in parsed.Entries.Where(e => !ModVersion.TryParse(e.Version, out _)))
             result.Add(Severity.Warning, "FMS014", $"Invalid version \"{entry.Version}\" in changelog.", "changelog.txt", entry.Line);
+
+        foreach (var duplicate in parsed.DuplicateEntries)
+            result.Add(Severity.Warning, "FMS014", $"Duplicate changelog entry for version {duplicate.Version}.", "changelog.txt", duplicate.Line);
 
         var top = parsed.Entries[0];
         if (info.Version is not null && top.Version != info.Version)

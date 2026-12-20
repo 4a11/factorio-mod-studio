@@ -18,7 +18,7 @@ public class SmokeTestTests
     {
         using var root = Fixtures.ValidMod();
         var (context, profile) = Setup(root);
-        var runner = new FakeRunner(_ => Ok("   0.1 Info Main.cpp:1: fine", "   0.2 Warning Foo.cpp:1: meh"));
+        var runner = new FakeRunner(args => FakeRunner.SuccessfulStep(args, "   0.1 Info Main.cpp:1: fine", "   0.2 Warning Foo.cpp:1: meh"));
 
         var result = SmokeTest.Run("factorio", context, profile, new ProfileConfig(), new SmokeOptions(Ticks: 300, Seed: 7), runner);
 
@@ -45,12 +45,67 @@ public class SmokeTestTests
         var (context, profile) = Setup(root);
         var runner = new FakeRunner(args => args[0] == "--benchmark"
             ? Ok("Error while running event my-mod::on_tick (ID 0)", "attempt to index a nil value")
-            : Ok());
+            : FakeRunner.SuccessfulStep(args));
 
         var result = SmokeTest.Run("factorio", context, profile, new ProfileConfig(), new SmokeOptions(), runner);
 
         Assert.False(result.Passed);
         Assert.Equal(1, result.Report.ErrorCount);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StopsWhenCreateExitsZeroWithoutWritingASave(bool emptyFile)
+    {
+        using var root = Fixtures.ValidMod();
+        var (context, profile) = Setup(root);
+        var runner = new FakeRunner(args =>
+        {
+            if (emptyFile) File.WriteAllText(args[1], "");
+            return Ok();
+        });
+        var result = SmokeTest.Run("factorio", context, profile, new ProfileConfig(), new SmokeOptions(), runner);
+
+        Assert.False(result.Passed);
+        Assert.Single(runner.Calls);
+        Assert.Contains("save", result.FailureReason);
+    }
+
+    [Theory]
+    [InlineData("Version: 2.1.25 (build 1, win64, steam)")]
+    [InlineData("  Performed 9 updates in 1.0 ms")]
+    [InlineData("  Performed 900 updates in 1.0 ms")]
+    public void RejectsZeroExitWithoutTheRequestedSimulation(string output)
+    {
+        using var root = Fixtures.ValidMod();
+        var (context, profile) = Setup(root);
+        var config = new ProfileConfig { Save = root.Write("scenario.zip", "save") };
+        var runner = new FakeRunner(_ => Ok(output));
+
+        var result = SmokeTest.Run("factorio", context, profile, config, new SmokeOptions(Ticks: 90), runner);
+        Assert.False(result.Passed);
+        Assert.Contains("90 ticks", result.FailureReason);
+    }
+
+    [Fact]
+    public void FailsOnErrorWrittenOnlyToTheIsolatedLog()
+    {
+        using var root = Fixtures.ValidMod();
+        var (context, profile) = Setup(root);
+        var config = new ProfileConfig { Save = root.Write("scenario.zip", "save") };
+        var runner = new FakeRunner(_ =>
+        {
+            File.WriteAllText(Path.Combine(profile.Directory, "smoke-data", "write", FactorioLog.FileName),
+                "   0.1 Error Foo.cpp:1: runtime boom");
+            return Ok("  Performed 600 updates in 1.0 ms");
+        });
+
+        var result = SmokeTest.Run(FakeGame(root), context, profile, config, new SmokeOptions(), runner);
+        Assert.False(result.Passed);
+        Assert.Equal("runtime boom", Assert.Single(result.Report.Diagnostics).Message);
+        var repeat = new FakeRunner(_ => Ok("  Performed 600 updates in 1.0 ms"));
+        Assert.True(SmokeTest.Run(FakeGame(root), context, profile, config, new SmokeOptions(), repeat).Passed);
     }
 
     [Fact]
@@ -88,7 +143,7 @@ public class SmokeTestTests
         using var root = Fixtures.ValidMod();
         File.WriteAllText(Path.Combine(root.Path, "scenario.zip"), "save");
         var (context, profile) = Setup(root);
-        var runner = new FakeRunner(_ => Ok());
+        var runner = new FakeRunner(_ => Ok("  Performed 600 updates in 1.0 ms"));
         var config = new ProfileConfig { Save = "scenario.zip", Args = { "--some-flag" } };
 
         var result = SmokeTest.Run("factorio", context, profile, config, new SmokeOptions(), runner);
@@ -116,7 +171,7 @@ public class SmokeTestTests
         using var root = Fixtures.ValidMod();
         var (context, profile) = Setup(root);
         var exe = FakeGame(root);
-        var runner = new FakeRunner(_ => Ok());
+        var runner = new FakeRunner(args => FakeRunner.SuccessfulStep(args));
 
         Assert.True(SmokeTest.Run(exe, context, profile, new ProfileConfig(), new SmokeOptions(), runner).Passed);
 
@@ -132,17 +187,41 @@ public class SmokeTestTests
         Assert.Contains("write-data=" + Path.Combine(profile.Directory, "smoke-data", "write"), text);
     }
 
-    [Fact]
-    public void A_config_among_the_profiles_own_arguments_wins()
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(250, false)]
+    [InlineData(60000, true)]
+    public void CustomBenchmarkConfig_ReportsErrorsWrittenOnlyToTheGameLog(int logAgeMs, bool expectPass)
     {
         using var root = Fixtures.ValidMod();
         var (context, profile) = Setup(root);
-        var runner = new FakeRunner(_ => Ok());
+        var config = new ProfileConfig { Args = { "--config", "mine.ini" } };
+        var runner = new FakeRunner(args =>
+        {
+            if (args[0] == "--create") return FakeRunner.SuccessfulStep(args);
+            var log = root.Write("custom/factorio-current.log", "   0.1 Error Foo.cpp:1: profile failure");
+            if (logAgeMs != 0) File.SetLastWriteTimeUtc(log, DateTime.UtcNow.AddMilliseconds(-logAgeMs));
+            return FakeRunner.SuccessfulStep(args, $"   0.001 Write data path: {root.Combine("custom")} [100/200MB]");
+        });
+
+        var result = SmokeTest.Run(FakeGame(root), context, profile, config, new SmokeOptions(), runner);
+        Assert.Equal(expectPass, result.Passed);
+        if (expectPass) Assert.Empty(result.Report.Diagnostics);
+        else Assert.Equal("profile failure", Assert.Single(result.Report.Diagnostics).Message);
+    }
+
+    [Fact]
+    public void CustomBenchmarkConfig_LeavesMapCreationIsolated()
+    {
+        using var root = Fixtures.ValidMod();
+        var (context, profile) = Setup(root);
+        var runner = new FakeRunner(args => FakeRunner.SuccessfulStep(args));
         var config = new ProfileConfig { Args = { "--config", "mine.ini" } };
 
         SmokeTest.Run(FakeGame(root), context, profile, config, new SmokeOptions(), runner);
 
-        Assert.DoesNotContain("--config", runner.Calls[0]); // map generation: no studio config either
+        Assert.Single(runner.Calls[0], a => a == "--config");
+        Assert.Contains(Path.Combine(profile.Directory, "smoke-data", "config.ini"), runner.Calls[0]);
         Assert.Single(runner.Calls[1], a => a == "--config");
         Assert.Equal("mine.ini", runner.Calls[1][runner.Calls[1].ToList().IndexOf("--config") + 1]);
     }

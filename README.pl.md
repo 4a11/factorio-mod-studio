@@ -6,7 +6,7 @@
 przetłumacz go, spakuj czyste wydanie i uruchom z odizolowanym zestawem modów: we własnym oknie aplikacji, z wiersza poleceń albo w przeglądarce.
 Wszystko działa na Twoim komputerze, obok Twojego ulubionego edytora kodu.
 
-> **Wczesna wersja ([0.4.0](https://github.com/4a11/factorio-mod-studio/releases/tag/v0.4.0)).** Logika jest pokryta testami; `smoke` sprawdzono z Factorio 1.1, 2.0 i 2.1 na Linuksie (CI), a `run` z 2.1 na Windows.
+> **Wczesna wersja ([0.5.0](CHANGELOG.md#050)).** Logika jest pokryta testami; `smoke` sprawdzono z Factorio 1.1, 2.0 i 2.1 na Linuksie (CI), a `run` z 2.1 na Windows.
 > macOS nie został jeszcze sprawdzony. Opinie i zgłoszenia błędów są bardzo mile widziane.
 > Aplikacja okienkowa działa na Windows i Linuksie (sprawdzona na Fedorze 45 z KDE Plasma); dla macOS jest zbudowana, ale jeszcze niesprawdzona.
 > Nieoficjalny projekt społeczności, niezwiązany z Wube Software. „Factorio” jest znakiem towarowym Wube Software Ltd.
@@ -66,19 +66,20 @@ Gdzie projekt jest teraz i co dalej. Wersje to cele, a nie terminy; kolejność 
 
 
 **0.5: proces wydawania**
-- [ ] podbicie wersji i wpis do changelogu w jednym kroku (`fmstudio bump patch|minor|major`)
-- [ ] wysyłanie na portal modów Factorio (opcjonalnie, z Twoim własnym kluczem API)
-- [ ] gotowy workflow GitHub Actions (`fmstudio init --ci`): sprawdzanie, pakowanie i test dymny przy każdym pushu
-- [ ] Budowanie: wybór profilu, dodatkowych modów i zapisu gry; historia uruchomień do porównania
+- [x] podbicie wersji i wpis do changelogu w jednym kroku (`fmstudio bump patch|minor|major`)
+- [x] wysyłanie na portal modów Factorio (opcjonalnie, z Twoim własnym kluczem API)
+- [x] gotowy workflow GitHub Actions (`fmstudio init --ci`): sprawdzanie, pakowanie i test dymny przy każdym pushu
+- [x] Budowanie: wybór profilu, dodatkowych modów i zapisu gry; historia uruchomień do porównania
 
 **0.6: grafika**
 - [ ] edytor sprite'ów w studiu: tworzenie i edycja ikon i sprite'ów oraz animacje (klatki, arkusz sprite'ów, podgląd na żywo) bez wychodzenia ze studia
 
-**0.7: Blender**
-- [ ] zintegrować Factorio Mod Studio z Blenderem
+**0.7: interfejsy modów**
+- [ ] Dodać osobną kartę **Interfejsy** z wbudowanym edytorem opartym na [Factorio Menu Designer](https://github.com/echochamber/factorio-menu-designer). Otwierać projekty `.fui.lua` z karty **Pliki**.
+- [ ] Zapewnić podgląd i walidację projektów, edycję właściwości oraz podgląd wygenerowanego kodu Lua przed eksportem. Przetestować menu w Factorio.
 
-**0.8: światy**
-- [ ] edytor map: nowe planety i powierzchnie, biomy (jakie kafelki, dekoracje, surowce i wrogowie pojawiają się gdzie, przez autoplace i wyrażenia szumu) oraz ustawienia generowania mapy, z podglądem wygenerowanego terenu
+**0.8: Blender**
+- [ ] Dodać adapter Blendera do renderowania ikon przedmiotów i animowanych sprite’ów budynków na podstawie modeli z Blendera oraz importowania ich do moda.
 
 **0.9: Zestawy modów i ich zależności**
 - [ ] Zapisać profil z dokładnymi wersjami modów i odtworzyć zestaw w pustym katalogu roboczym.
@@ -90,8 +91,9 @@ Gdzie projekt jest teraz i co dalej. Wersje to cele, a nie terminy; kolejność 
 - [ ] Udokumentować sprawdzone kombinacje systemu i wersji Factorio, wynik próby uruchomienia na macOS oraz prototypy obsługiwane przez edytor wizualny.
 
 **Później**
+- publiczny SDK i katalog wtyczek
+- edytor map: nowe planety i powierzchnie, biomy (jakie kafelki, dekoracje, surowce i wrogowie pojawiają się gdzie, przez autoplace i wyrażenia szumu) oraz ustawienia generowania mapy, z podglądem wygenerowanego terenu
 - Dostosowanie balansu przez osobny mod z dostępnym do wglądu kodem Lua.
-- uruchamianie testów napisanych dla [FactorioTest](https://mods.factorio.com/mod/factorio-test) bezpośrednio ze studia
 - rozszerzenie edytora (VS Code) na tym samym API
 
 ## Dlaczego

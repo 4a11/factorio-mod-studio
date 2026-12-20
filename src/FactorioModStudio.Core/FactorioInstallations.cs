@@ -10,7 +10,7 @@ namespace FactorioModStudio.Core;
 /// <param name="Path">Normalised absolute path of the factorio executable.</param>
 /// <param name="Version">"2.0.76", read from <c>data/base/info.json</c> (the executable is never run); null when undetectable.</param>
 /// <param name="Label">User label (registered installations only).</param>
-/// <param name="Sources">Subset of "ui", "env", "config", "auto", in that order.</param>
+/// <param name="Sources">Subset of "cli", "ui", "env", "config", "auto", in that order.</param>
 public sealed record FactorioInstallation(string Id, string Path, string? Version, string? Label, IReadOnlyList<string> Sources);
 
 /// <param name="Mode">"auto", "manual" or "none".</param>
@@ -32,7 +32,7 @@ public static class FactorioInstallations
     private const int MaxInspectedPerParent = 200;
     private const int MaxRootLevels = 6;
     private const long MaxInfoBytes = 64 * 1024;
-    private static readonly string[] SourceOrder = { "ui", "env", "config", "auto" };
+    private static readonly string[] SourceOrder = { "cli", "ui", "env", "config", "auto" };
     private static readonly Regex InstallVersionPattern = new(@"^([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex MajorMinorPattern = new(@"^\s*([0-9]{1,9})\.([0-9]{1,9})(?:\.[0-9A-Za-z]+)*\s*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex SiblingName = new(@"^factorio", RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
@@ -305,7 +305,12 @@ public static class FactorioInstallations
     /// Every installation that can be used: registered (source "ui"), FACTORIO_PATH ("env"), fmstudio.json ("config") and found
     /// automatically ("auto"). Entries are merged by <see cref="FactorioInstallation.Id"/>; paths that do not resolve are left out.
     /// </summary>
-    public static IReadOnlyList<FactorioInstallation> Candidates(ProjectContext context, IReadOnlyList<RegisteredInstallation> registered)
+    public static IReadOnlyList<FactorioInstallation> Candidates(ProjectContext context, IReadOnlyList<RegisteredInstallation> registered) =>
+        Candidates(context, registered, null);
+
+    /// <summary>Also offer the installation passed to this UI session with --factorio, without registering it on disk.</summary>
+    public static IReadOnlyList<FactorioInstallation> Candidates(ProjectContext context, IReadOnlyList<RegisteredInstallation> registered,
+        string? sessionExecutable)
     {
         ArgumentNullException.ThrowIfNull(context);
         registered ??= Array.Empty<RegisteredInstallation>();
@@ -325,6 +330,9 @@ public static class FactorioInstallations
             else found[key] = (exe, new HashSet<string>(StringComparer.Ordinal) { source }, label);
             if (scanParent && InstallRoot(exe) is { } root) roots.Add(root);
         }
+
+        if (sessionExecutable is not null && CheckExecutable(sessionExecutable, out var sessionExe) is null)
+            Add(sessionExe!, "cli");
 
         foreach (var item in registered)
             if (item is not null && CheckExecutable(item.Path, out var exe) is null) Add(exe!, "ui", item.Label, scanParent: true);

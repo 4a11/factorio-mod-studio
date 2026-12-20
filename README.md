@@ -6,7 +6,7 @@
 translate it, pack a clean release and test-run it with an isolated set of mods: in a desktop window of its own, from the
 command line or in your browser. It runs entirely on your machine and works next to your usual code editor.
 
-> **Early version ([0.4.0](https://github.com/4a11/factorio-mod-studio/releases/tag/v0.4.0)).** The logic is covered by tests; `smoke` is checked against Factorio 1.1, 2.0 and 2.1 on Linux (CI), `run` with 2.1
+> **Early version ([0.5.0](CHANGELOG.md#050)).** The logic is covered by tests; `smoke` is checked against Factorio 1.1, 2.0 and 2.1 on Linux (CI), `run` with 2.1
 > on Windows. macOS has not been tried yet. Feedback and bug reports are very welcome.
 > The desktop app works on Windows and Linux (tried on Fedora 45 with KDE Plasma); for macOS it is built but not tried yet.
 > Unofficial community project, not affiliated with Wube Software. "Factorio" is a trademark of Wube Software Ltd.
@@ -64,19 +64,20 @@ Where the project stands and what comes next. Versions are goals, not dates; the
 
 
 **0.5: release workflow**
-- [ ] version bump and changelog entry in one step (`fmstudio bump patch|minor|major`)
-- [ ] upload to the Factorio mod portal (opt-in, with your own API key)
-- [ ] a ready GitHub Actions workflow (`fmstudio init --ci`): validate, pack and smoke-test on every push
-- [ ] Build: choose the profile, extra mods and a save; a history of runs to compare
+- [x] version bump and changelog entry in one step (`fmstudio bump patch|minor|major`)
+- [x] publish new mods and updates to the Factorio mod portal (opt-in, with your own API key)
+- [x] a ready GitHub Actions workflow (`fmstudio init --ci`): validate, pack and smoke-test on every push
+- [x] Build: choose the profile, extra mods and a save; a history of runs to compare
 
 **0.6: graphics**
 - [ ] a sprite editor in the studio: create and edit icons and sprites, and build animations (frames, sprite sheet, live preview) without leaving the studio
 
-**0.7: Blender**
-- [ ] integrate Factorio Mod Studio with Blender
+**0.7: Mod interfaces**
+- [ ] Add a dedicated **Interfaces** tab with a built-in designer based on [Factorio Menu Designer](https://github.com/echochamber/factorio-menu-designer). Open `.fui.lua` layouts from **Files**.
+- [ ] Preview and validate layouts, edit properties and review the generated Lua before export. Test the menu in Factorio.
 
-**0.8: worlds**
-- [ ] a map editor: new planets and surfaces, biomes (which tiles, decoratives, resources and enemies appear where, through autoplace and noise expressions) and map generation settings, with a preview of the generated terrain
+**0.8: Blender**
+- [ ] Add a Blender adapter to render item icons and animated building sprites from Blender models and import them into a mod.
 
 **0.9: Mod collections and their dependencies**
 - [ ] Save a profile with exact mod versions and restore it in a clean workspace.
@@ -88,6 +89,8 @@ Where the project stands and what comes next. Versions are goals, not dates; the
 - [ ] Document tested OS and Factorio combinations, including the outcome of a macOS launch test, and list the prototypes supported by the visual editor.
 
 **Later**
+- a public plugin SDK and marketplace
+- a map editor: new planets and surfaces, biomes (which tiles, decoratives, resources and enemies appear where, through autoplace and noise expressions) and map generation settings, with a preview of the generated terrain
 - Adjust balance through a separate patch mod with inspectable Lua.
 - an editor extension (VS Code) on top of the same API
 
@@ -161,7 +164,8 @@ or run it without installing: `dotnet run --project src/FactorioModStudio.Cli --
 
 | Command | What it does |
 | --- | --- |
-| `fmstudio init` | Creates `fmstudio.json` (optional configuration) in the project folder. |
+| `fmstudio init [--ci]` | Creates `fmstudio.json` if missing. Add `--ci` to generate a [GitHub Actions workflow](#ci-example). |
+| `fmstudio bump patch\|minor\|major` | Updates the mod version and changelog together. Use `--dry-run` to preview both changes or `--json` for machine-readable output. |
 | `fmstudio new <name>` | Creates a new mod from a template (see "Creating a mod"). |
 | `fmstudio add <block> [name] [--title T] [--color #rrggbb] [--dry-run]` | Adds a building block to the project's mod (`add --list` shows them; see "Blocks tab"). `--color` sets its colour; the icons are recoloured to it when a Factorio installation is found. |
 | `fmstudio validate [mod-dir]` | Static checks of `info.json`, `changelog.txt`, the thumbnail and file references in Lua. |
@@ -169,19 +173,51 @@ or run it without installing: `dotnet run --project src/FactorioModStudio.Cli --
 | `fmstudio prepare [profile]` | Builds an isolated mods folder for a profile (your mod, its dependencies and `mod-list.json`). |
 | `fmstudio run [profile] [--try]` | Prepares the profile and starts Factorio with `--mod-directory` pointing at it. `--try`: a quick try on a test map (see "Build tab"). |
 | `fmstudio log <file>` | Summarizes errors and warnings of a Factorio log: location, merged duplicates, hints. |
-| `fmstudio smoke [profile]` | Headless test: generates a map (or loads the profile's save), simulates N ticks, fails on any log error. |
+| `fmstudio smoke [profile] [--pack]` | Generates a map or loads the profile's save and simulates N ticks. With `--pack`, builds a ZIP and tests that exact file in a separate profile. |
 | `fmstudio factorio [--json]` | Lists the Factorio installations found (id, version, where each came from) and the one chosen for the project's mod. |
 | `fmstudio factorio available` / `install [version]` / `remove <version>` | Factorio's headless server releases; download one into the studio's per-user data folder (Linux only); delete it again. `--game` installs or removes the full game instead (Windows x64, Linux x64; needs a factorio.com account that owns Factorio). See "Several Factorio versions". |
 | `fmstudio ui` | Opens the graphical mod browser in your web browser (see below). |
+| `fmstudio update --check [--channel stable\|preview] [--json]` | Checks for updates without installing one. An explicit channel is remembered. |
 
-Common options: `--project <dir>` (default: current directory), `--factorio <path>`, `--json` (for `validate`, `log`, `smoke`, `factorio`).
+Use `--project <dir>` or `-p <dir>` to select a project. Omitting it uses the current directory. Path options require a non-empty value.
+`--json` is available for `new`, `add`, `bump`, `validate`, `log`, `smoke`, `factorio` (list, available and install) and `update`.
+Run `fmstudio help` for command options, including `--factorio <path>`. Quote metadata containing spaces, for example
+`--title "--[[ comment"`. A standalone flag such as `--dry-run` cannot supply a missing title.
 Exit codes: `0` ok, `1` problems found, `2` usage or configuration error — so every command can gate a CI job.
+
+### Updating the release version
+
+Run these commands in the mod folder, or set `modPath` in the project configuration.
+
+```sh
+fmstudio bump patch --notes "Fixed the copper chest icon." --category Bugfixes --dry-run
+fmstudio bump patch --notes "Fixed the copper chest icon." --category Bugfixes
+```
+
+For version 1.2.3, `patch` gives 1.2.4, `minor` gives 1.3.0 and `major` gives 2.0.0.
+The CLI uses the same release draft and file checks as **Prepare release**. Each nonempty line of
+`--notes` becomes a bullet. Defaults are the local date, category `Changes` and a short `Release X.Y.Z.`
+entry. Use `--date YYYY-MM-DD` to set the date. The other categories are `Features`, `Bugfixes`,
+`Balancing`, `Graphics` and `Optimizations`. A section already prepared for the target version is
+preserved. Omit the changelog options in that case. Each successful write advances the version once.
 
 ### Creating a mod
 
 `fmstudio new <name>` scaffolds a ready-to-validate mod in the workspace folder (`mods/` by default; override with `--out <dir>`).
 The same templates are available in the browser UI under **New mod…**. Every template passes `fmstudio validate` and `fmstudio pack`
 without any issue, includes a generated 144x144 thumbnail, a `changelog.txt` and an English locale file.
+
+In **New mod…**, enter the display title and check the suggested mod ID and folder. Edit the ID to keep it independent
+of the title, or choose **Use title** to resume automatic suggestions. Select the Factorio version and template.
+Expand **Starting content** or **Author and description** for optional settings. **Create mod** opens `control.lua`
+for a runtime script and `data.lua` for the other templates. An existing folder is never overwritten.
+
+**Check ID on mods.factorio.com** is on by default. After a 600 ms pause, Studio checks the valid ID (including one
+suggested from the title) through the [public mod portal API](https://wiki.factorio.com/Mod_portal_API). If it is taken,
+Studio checks up to six alternatives and offers up to three with no listing or matching workspace mod. Select one to
+update the ID and folder without changing the title. Only IDs are sent to the portal. Turn off the checkbox
+before typing to keep draft IDs local. The browser remembers this choice. The lookup is case-sensitive. A missing listing
+does not reserve the ID or guarantee publication. You can create a local project even if the ID is taken or the portal is offline.
 
 | Template | Contents |
 | --- | --- |
@@ -215,6 +251,9 @@ The version is read from `data/base/info.json`; the executable is never started 
 given (a mismatch with the mod's `factorio_version` or its `base` dependency only prints a warning). Without a matching installation
 the command fails and names the versions it found. `fmstudio factorio` shows the candidates and the pick; the UI's version selector
 can override the pick for one mod (a mismatch is then noted, not refused).
+
+`fmstudio ui --factorio <path>` also makes that installation available in Build for this session. Automatic selection
+still matches the mod's version. You can select the installation manually without saving the path in project settings.
 
 **Installing a version.** The studio can download Factorio's *headless server* (the game without graphics, made for servers: free,
 no account and much smaller than the game; enough for `smoke`, not for playing) into its own folder, where the discovery above finds it:
@@ -306,7 +345,9 @@ fmstudio new my-chest --template entity --title "My Chest" --author "Jane Doe" -
 fmstudio new my-mod --out ../other-folder --json      # machine-readable result
 ```
 
-Names use letters, digits, `-` and `_` (up to 100 characters). Title and author are optional: the title defaults to the humanized
+New mod IDs (`name`) must contain 4–49 ASCII letters, digits, `-` or `_`. The display title can still contain up to 100 characters.
+Existing projects outside the ID length range can still be imported and edited. Overview flags them before publication.
+Title and author are optional. The title defaults to the humanized
 name (`hello-world` becomes "Hello World"), the author to the `FMS_AUTHOR` environment variable, else "Your Name". An existing mod folder is
 never overwritten (exit code 2). Set `FMS_AUTHOR` once in your shell profile to stop typing `--author`.
 
@@ -335,6 +376,7 @@ never overwritten (exit code 2). Set `FMS_AUTHOR` once in your shell profile to 
 ```
 
 Profiles live in `.fmstudio/profiles/<name>/` (add `.fmstudio/` and `dist/` to your `.gitignore`).
+Studio excludes `.env` and `.env.*` files from the packaged ZIP and the project mod copied into profiles.
 Required dependencies listed in `info.json` are resolved transitively from `modsSource`, using the highest available version.
 Your normal Factorio mods folder is never touched. `mod-settings.dat` inside a profile is preserved between runs.
 
@@ -345,10 +387,14 @@ fmstudio smoke --ticks 600
 ```
 
 Runs `factorio --create` and `factorio --benchmark <save> --benchmark-ticks N` with the profile's mods and parses the output.
+When creating a map, Studio checks that Factorio wrote a non-empty save. The benchmark must report the requested number
+of updates. A profile argument such as `--version` can exit successfully without running the simulation.
+Studio checks the console and each step's freshly written log for errors.
 It catches mods that fail to load and errors thrown from `control.lua` in the first ticks. It does **not** replace real tests
-of your mod's behaviour; use a framework such as FactorioTest for that. The game writes its log and temporary files into the
-profile (`.fmstudio/profiles/<profile>/smoke-data`), so your own Factorio folder and `factorio-current.log` stay untouched and
-the test runs while the game is open.
+of your mod's behaviour; use a framework such as FactorioTest for that. By default, Studio redirects game writes to
+`.fmstudio/profiles/<profile>/smoke-data` when it can locate the game's data folder. A profile's custom `--config`
+applies to the benchmark only. Map generation still uses the isolated folder. For a custom configuration, the benchmark
+uses the write directory reported by Factorio, so choose a separate directory to protect your usual game log.
 
 ### Graphical mod browser
 
@@ -374,6 +420,15 @@ live: new mods, new/changed/deleted files and edits made in your code editor app
 `.lua`, `.cfg`, `.json`, `.txt` and `.md`, Ctrl/Cmd+S to save, *New file…* on the Files tab. If the file changes on disk
 while you have unsaved edits, you get a choice between loading the disk version and overwriting it. Installed mods, zips and
 the game's data are always read-only.
+
+**Editor safeguards.** The footer shows the caret position, selection length and save status or the current diagnostic.
+When the disk version changes, ordinary Save is disabled until you resolve the conflict. Revert reads the file again.
+Restoring a missing file only creates it if the path is still free. If the mod becomes unavailable, copy any unsaved
+text before closing the page. Drafts are held in memory and are not recovered after the browser or desktop app exits.
+
+Text file reads and writes use a content-based `ETag`. Clients should treat it as opaque and pass it back in `If-Match`.
+A file that is not valid UTF-8 has `X-FMS-Read-Only: encoding` on GET. Replacing it through PUT returns 415.
+The 2 MiB limit also applies after restoring the UTF-8 BOM and CRLF line endings.
 
 **Lua highlighting and checks.** In the editor, `.lua` files are syntax-highlighted (keywords, strings, numbers, comments and the
 common Lua/Factorio globals; files over 300 KB are shown as plain text). About 400 ms after you stop typing the buffer is sent to
@@ -428,7 +483,7 @@ file at the match and selects it. Typing searches after 250 ms; a note says when
 first, `path:line` or `path:line:col` jumps to a line; without an open mod it lists the mods). Ctrl/Cmd+K, F1 and
 Ctrl/Cmd+Shift+P start it in command mode (`>`): go to a tab, open a mod, validate / pack / smoke test / run, new mod, add a mod,
 toggle the panel, find in mod, save, close tabs, theme and language. Commands that do not apply right now are left out. The
-sidebar button *Go to…* opens it too.
+*Quick Open…* button below the mod search field opens it too.
 
 | Shortcut | Action |
 | --- | --- |
@@ -443,25 +498,35 @@ sidebar button *Go to…* opens it too.
 
 What the tabs show:
 
-* **Overview** — a release-readiness checklist (thumbnail, changelog entry for the version, localised mod name, errors, packed zip) with a
-  progress bar and a button for each open item (open the file, go to Problems / Localization / Files / Build); clickable cards with counts
-  that lead to the matching tab; entry points (`data.lua`, `control.lua`, `settings.lua`, migrations); and which existing prototypes the mod
-  touches via `data.raw`. Hovering a dependency in the header explains its prefix (`!`, `?`, `(?)`, `~`).
+* **Overview** — a release-readiness checklist (thumbnail, changelog entry for the version, localised name and description in the
+  same language, author, errors, packed ZIP and mod ID length). Studio compares the archive's file list and contents with the files selected for
+  packaging, so it can detect deletions and edits even when timestamps are preserved. The checklist has a
+  progress bar and a button for each open item. Expand **Passed checks** to see completed items. Cards open the matching results,
+  clearing earlier searches for that view. For example, **Errors** selects only errors, and **Lua scripts** applies a removable
+  category filter in Files. Entry points open the file in the editor. The `data.raw` counts describe distinct prototype references,
+  which can include reads. Hovering a dependency in the header explains its prefix (`!`, `?`, `(?)`, `~`).
 * **Files** — a folder tree (or the files grouped by type), with a built-in viewer (Lua and text with line numbers, images, audio) and file management, see below.
-* **Prototypes** — every prototype the mod defines (or, in the *Touched (data.raw)* mode, every existing prototype it changes), with
-  display names from the locale files and icon previews; click to jump to the source line. *By type* groups them into collapsible
-  families (items, recipes, technologies, entities, fluids, equipment, tiles, settings, other); *By name* shows one row per object,
-  because an item, its recipe and its entity usually share a name (each type chip opens its own definition). A row of family chips
-  with counts filters the list; choosing a family shows a second row with its types (the ten most common, the rest behind *+N*).
-  *No localised name* keeps the prototypes the validator reports with FMS042. Recipe rows show what they craft (ingredients →
-  results, category and time; both the Factorio 2.x format and the older `result` / `normal` style), and the filter also matches
-  ingredient and result names, so typing `iron-plate` lists the recipes that use or make it.
-* **Resources** — the mod's graphics and sounds, one kind at a time, in a collapsible section per folder: a name filter, *Unused only*
-  (the same static check as the Files tab) and three preview sizes. Image tiles show the pixel size, the file size and which prototypes
-  use the image as their icon (click to open the definition); sounds play in one shared player and show their length. The ⧉ button copies
-  the file's Lua path (`__mod-name__/graphics/...`). Locale files are covered by the Localization tab.
+* **Prototypes** — *Cards* groups declarations with the same internal name. The tab counts declarations and the Cards button
+  counts distinct names in the current selection. Click the title to open the first declaration, a type to open its own Lua
+  source line, or the copy button to copy the ID. A generated block has a shortcut to its editor. Cards show localised names,
+  icons and known values for stack size, inventory slots, health and crafting speed. A shared ID alone does not imply a recipe
+  produces that item. Check the recipe's ingredients, results, category and time. A copied recipe can compute these in Lua.
+  *By type* groups declarations into collapsible families. Select a family to filter by subtype. Search by name, type, path,
+  source prototype, ingredient or result. *No localised name* selects declarations reported by FMS042.
+  *data.raw references* opens the first reference to each existing prototype, which may be a read or a write.
+  Switching mods clears the search and returns to declarations.
+* **Resources** — browse graphics and sounds in a gallery or choose *By folder*. Search relative paths or find an icon by a
+  prototype's ID or localised name. Expand the extra references to jump to each Lua declaration. Three preview sizes show the
+  full image, including mipmaps, with pixel dimensions and file size. The copy button copies the Lua path (`__mod-name__/graphics/...`).
+  *Unused only* uses the same static check as Files for editable mods. Sounds share a player. Hiding the active row stops
+  playback. Short clips show fractional seconds. A failed preview leaves the file listed with an error message.
 * **Localization** — a translation editor, see below.
-* **Problems** — the same findings as `fmstudio validate`.
+* **Problems** lists validation findings and dependency warnings for the default profile. Search by code, path,
+  line or message. Severity counts follow the search. Use a row's menu to restrict results to that exact file
+  or rule, then refine the selection with search. Clearing filters restores the original groups.
+  Copy list includes all matching entries, including collapsed groups and rows beyond the display limit.
+  Click a row with an existing file to open its location. For missing files the menu links to Files.
+  Available quick fixes prepare an unsaved edit. Review and save the file to rerun checks.
 * **Build** — validate, pack, smoke-test and run the mod without leaving the browser, see below.
 
 If Factorio is found (`--factorio`, `FACTORIO_PATH`, `factorioPath`, an installation added in the UI or a usual folder; the newest one), the game's own `base` and `core` data is listed too, which is handy as a reference.
@@ -478,6 +543,65 @@ UTF-8 BOM of an existing file are kept. The command needs the ASP.NET Core runti
 
 ### Build tab: validate, pack, smoke test and run
 
+In the desktop app, **Show in Explorer** selects the ZIP in `dist` from the pack result or the archive card.
+The card also works after a restart. Studio verifies the selected build's SHA-256 before opening Explorer,
+Finder or the containing folder on Linux. The browser keeps the download link in the pack result.
+Locked ZIP actions show why testing or publishing is unavailable.
+
+**Test ZIP** appears in Build after you pack a workspace mod in Studio. Pick a build and run the test with
+the selected profile, map and smoke settings. Studio reads the mod metadata from that ZIP, copies it to a
+separate profile without the workspace mod directory, verifies SHA-256 and checks that Factorio reported the
+mod during simulation. The normal smoke test still runs the working copy. **Refresh status** compares saved
+source files with the packaged bytes. You can test the existing ZIP after editing the sources, or pack again
+to include the edits. Missing or replaced archives and builds with validation errors require a fresh pack.
+Builds are available while their pack entries remain in history. Repacking the same version replaces the
+file in `dist`. The history keeps the filename and digest, not a backup of the ZIP.
+
+The local API exposes `GET /api/mods/{id}/archive` (optional `?packId=...`). To test that exact build, send
+`{"kind":"smoke","packId":"<pack job id>"}` to the usual jobs endpoint. Jobs for a tracked archive include
+`archive` with `packId`, `name` and `sha256`. Ordinary smoke requests remain unchanged.
+
+**Publish** in Build supports updates and first releases. Select a ZIP whose latest smoke test passed.
+Review its mod ID, version, SHA-256, profile and warnings. Edits made after packing do not change the file
+sent. For updates, enter an API key with the [ModPortal: Upload Mods permission](https://wiki.factorio.com/Mod_upload_API).
+Studio does not save the key.
+The studio checks for the version before sending, verifies the ZIP again, and records the outcome in Run history.
+If Studio closes or the connection drops during submission, reopen **Build → Recover** in the same project.
+Studio keeps one pending attempt per mod in its local data folder, including the archive identity, the tested
+revision and any first-publication fields. It never saves the API key or temporary upload URL.
+**Check portal** compares the mod ID, version and [portal checksum](https://wiki.factorio.com/Mod_portal_API).
+A match confirms delivery. A different or missing checksum on an existing version requires manual review.
+If the release is absent, use **Resend ZIP** to send the same tested archive after another check.
+Studio verifies the local SHA-256 and the recorded smoke test. It does not change the version or changelog.
+If the ZIP is missing, replaced, or its test has expired, restore the original ZIP where possible or dismiss
+the reminder, rebuild and test again. Dismissing a reminder leaves the files, run history and portal untouched.
+
+Choose **First publication** to create a public listing. Optional fields include a Markdown description
+(up to 20,000 characters in Studio), category, license and public source URL. Review the page details
+and tested ZIP before entering a key with [ModPortal: Publish Mods](https://wiki.factorio.com/Mod_publish_API).
+Studio checks the ID again at submission. An existing or unverifiable ID stops creation.
+Studio never switches between creating and updating a listing automatically.
+
+**Run history** compares completed jobs of the same kind for a mod. Pick the later run first, then an earlier
+one. The report shows versions, elapsed time, launch settings and changes in diagnostics. Different profiles
+or maps can change which issues appear. Cancelled or incomplete reports do not count as fixes.
+The studio saves the last 50 summaries per project and mod under its local user data folder in
+`build-history`, with up to 100 issues per task. The live log and download links remain session-only.
+
+**Launch profile** selects a profile from `fmstudio.json` for the current mod. The choice lasts until you reload the UI.
+Extra mods can come from the workspace and installed mod folders. The preview includes required dependencies.
+Project saves go in `saves/`. You can also show local Factorio saves or use the profile's configured save.
+Run and smoke use a private copy. With no save, Run opens the menu and Smoke generates a map. Quick try always uses its own scenario.
+The studio gives these launches separate local settings, logs and mods under `.fmstudio/profiles/`. Steam Cloud can still be active.
+Profiles with custom paths in game arguments (such as `--config`) are rejected by the isolated launcher. Existing CLI profiles remain unchanged.
+
+For a workspace mod, choose **Prepare release** to select the next patch, minor or major version, or keep the current version.
+Enter a date and category and write one change per line. If the selected version already has a section in
+`changelog.txt`, edit its existing text with category headings and indented bullets. The preview shows the version
+in `info.json` and the changed section. **Apply to project** saves the edits locally, creating the changelog if needed.
+If either file changed since you opened the dialog, copy your notes and reopen it. Validation, packing and publishing
+remain separate steps.
+
 ![The Build tab: the Factorio to use, smoke-test settings, the output of a run and recent jobs](docs/images/build.png)
 
 The *Build* tab of a mod runs the same operations as the CLI and streams the output while they work:
@@ -485,23 +609,33 @@ The *Build* tab of a mod runs the same operations as the CLI and streams the out
 | Button | Same as | Notes |
 | --- | --- | --- |
 | *Validate* | `fmstudio validate` | Works for every mod, also read-only ones and zips. Lists the findings; click one to open the file. |
-| *Pack* | `fmstudio pack` | Writes `NAME_VERSION.zip` to `<project>/dist` and offers it as a download. *Pack even with errors* is `--force`. |
+| *Pack* | `fmstudio pack` | Writes `NAME_VERSION.zip` to `<project>/dist`. *Pack with errors once* enables `--force` for one accepted pack in Build. Changing mods clears it. |
 | *Smoke test* | `fmstudio smoke` | Validates first (errors stop it before Factorio starts), then loads the mod headless for *Ticks* ticks with the given *Seed*. Shows the verdict and the diagnostics from the Factorio log. |
 | *Run in Factorio* | `fmstudio run` | Prepares the profile and starts the game; the job stays *running* until Factorio exits. |
 | *Quick try* | `fmstudio run --try` | Like *Run*, on a fresh test map instead of the profile's save: lab tiles, always day, no enemies, cheat mode, the mod's recipes unlocked and a stack of every item it adds in the inventory (plus energy interfaces and poles for its machines). For mods made for Factorio 2.0 and later. |
+
+Jobs use saved files. If the editor has pending changes, the studio asks before using the version on disk.
+The Build tab restores the latest job when opened again. A completed pack can still contain validation errors,
+and a game that exits normally can log errors. Both outcomes are marked *With errors*. The job history keeps
+reports. When a later pack in the same mod's history replaces a ZIP, only the newer result offers the download.
+The studio does not keep a separate copy of the archive for each job.
 
 Pack, smoke test and run need an editable mod (the project mod or an unpacked mod in the workspace); Smoke test and Run also need
 a Factorio installation. The *Factorio to use* selector is *Automatic* (the installation matching the mod's `factorio_version`) or one
 installation you pick for this mod (remembered in the browser); the line above it says which one is used and why, and a hint
 appears when none fits. *Manage installations...* lists every installation found (version, label, path, where it came from), lets you add
 and remove your own and rescan. The first log line of a smoke test or run is `Using Factorio <version> (<path>) [auto|manual]`.
-*Cancel* stops the running job and kills Factorio together with its child processes. The jobs of the last runs are listed under
+*Cancel* stops Factorio and its child processes. While the process runner is stopping, the job stays active and the profile
+remains busy. Studio marks the job cancelled once the runner confirms the stop. The jobs of the last runs are listed under
 *Recent jobs*; click one to see its log and result again. A job that is still running is picked up again after a page reload.
 
 ![Quick try: the test map with the mod's items in the inventory](docs/images/quick-try-game.png)
 
 Behaviour worth knowing:
 
+* *Run in Factorio* and *Quick try* read `factorio-current.log` from the write directory Factorio reports at startup.
+  If the log is missing or stale, the studio uses the game's console output. With a custom `--config`, it also uses
+  console output when Factorio does not report a directory.
 * *Quick try* adds a small helper mod, `fms-quick-try`, with the test scenario to the profile's mods folder only (Factorio starts with
   `--load-scenario fms-quick-try/quick-try`); the game prints the items it put into the inventory in the chat.
 * A Factorio from a Steam library is started with its Steam app id (`SteamAppId=427520`), as Steam itself does: otherwise the game
@@ -549,7 +683,7 @@ API (JSON, `X-FMS-Token` required for POST, DELETE and the folder listing):
 | `POST /api/mods/{id}/jobs` `{ "kind": "validate\|pack\|smoke\|run\|try", "ticks"?, "seed"?, "timeoutMinutes"?, "force"?, "installation"?: "<id>" }` | `202` with the job (`factorio`: `{ id, path, version, mode, reason }` for smoke, run and try); a smoke / run without a usable installation fails with the reason as `error`; `400` bad request, `403` read-only mod, `404` unknown mod, `409` busy (`jobId` of the active job), `413` body over 4 KB |
 | `GET /api/jobs/{jobId}?after=N` | the job with the log lines numbered above `N` (`state`: `queued`, `running`, `succeeded`, `failed`, `cancelled`) |
 | `GET /api/jobs?modId=ID` | recent jobs, newest first, without log lines |
-| `POST /api/jobs/{jobId}/cancel` | the cancelled job; `409` if it had already finished |
+| `POST /api/jobs/{jobId}/cancel` | The cancelled job on confirmation. `409` if already stopping or finished, `504` if the worker has not confirmed the stop within 10 seconds. Keep polling the job after a timeout. |
 | `GET /api/downloads/{file}` | a packed archive from `dist` |
 
 ### Blocks tab: the mod's building blocks
@@ -570,7 +704,11 @@ The *Blocks* tab lists the mod's blocks (icon, name, what it is) next to an edit
 
 * **Properties.** Each number the block sets (health, speed, inventory size, damage...) as *original / yours / in the game*: the
   original from the game's data, yours from the Lua, the last column from the mod's game data (`--dump-data`, started by itself the
-  first time). Changed fields are saved back into the block's Lua.
+  first time). The file link opens Lua and each prototype button jumps to its declaration. Changed fields show the saved Lua
+  value alongside your draft. Switching blocks keeps property and colour drafts in this browser tab until you close or reload it.
+  Save writes the properties and checks the returned file version against a fresh read. If the file changed elsewhere,
+  compare the current values before keeping and saving your draft, or revert to the disk version. If a property moved,
+  copy its draft value before reverting. Apply colour separately.
 * **Colour.** The same slider, with *Apply the colour*: the `local tint` line changes and the icon and sprite files are recoloured again.
   Icons of your own keep their colours.
 * **Icons.** One tile per icon of the block (the gun and its ammo, the belt, its underground and splitter...). *Replace...* or a PNG
@@ -598,11 +736,20 @@ A change of colour or icon, a rename, a removal and an upgrade can be undone fro
 The *Files* tab shows the mod as a folder tree (*Tree*) or grouped into scripts, locale, graphics, sounds and data (*By type*; the
 choice is remembered in the browser). *Filter by name* keeps the files whose name contains the text; *Unused only* keeps graphics,
 sounds and scripts that nothing in the mod refers to (the button shows how many there are; it is hidden when there are none). *Expand
-all* / *Collapse all* opens or closes every folder, and the line on the right counts the files shown. Each row has a type icon and
+all* / *Collapse all* opens or closes every folder. The count includes matching files under collapsed folders. *Clear filters*
+returns to the full list. Switching mods starts a fresh search. Empty workspace folders stay visible in the tree after a reload. Each row has a type icon and
 badges for problems, unsaved changes in open tabs, entry points and
 *unused* files. The "unused" check is static: `__mod__/path` strings and `require` calls in Lua are followed, entry points
 (`data.lua`, `control.lua`, `settings*.lua`, ...), `locale/`, `migrations/` and scenario folders always count as used, and a path built
 at run time is only seen through its literal prefix (`"__mod__/graphics/" .. name` marks everything under `graphics/` as used).
+
+The editor requests `GET /api/mods/{id}?includeFolders=true` to include a sorted `folders` array of relative directory paths for
+editable mods, for example `["graphics", "graphics/icons"]`. The usual overview and read-only responses omit this field.
+Creating a folder switches to the tree so the new folder can be selected. A filter that hides a new file is cleared.
+
+The editor also requests `GET /api/mods/{id}?prototypeDetails=true` to include `details` on each entry in `prototypes`.
+It provides `missingName` for FMS042 and statically known `stackSize`, `inventorySize`, `maxHealth` and `craftingSpeed`.
+The default overview and CLI output omit `details`.
 
 In editable mods the toolbar says where new files go (the selected folder, the folder of the selected file, or the mod root; click
 empty space or *Use the mod root* to go back to the root). The toolbar and the context menu (right-click, the row's *⋯* button, the
@@ -654,11 +801,11 @@ The *Localization* tab of a mod turns `locale/<lang>/*.cfg` into a translation t
 language. Every language is a chip with its progress (percent and a small bar; the original is marked), next to *New language…*.
 
 * **Progress and filters.** A segmented bar shows the chosen language's translated, identical-to-original and untranslated keys.
-  Filter chips with counts (*All strings*, *Untranslated*, *Identical to original*, *Extra keys*, *Placeholder problems*; empty ones are
-  hidden, the placeholder count follows your edits) and a search over section, key and text narrow the table.
-* **Sections.** Rows are grouped by locale section (`[item-name]`, `[entity-name]`, ...); each group header shows `translated/total`
-  and a small bar. Complete sections start collapsed (unless a filter or search is active), so the open ones are where work is left.
-  Long sections are shown in chunks of 200 rows (*Show more*). The key's file and line are in its tooltip.
+  Progress and section totals include unsaved edits. Filter counts follow the search text, while overall progress always
+  uses the complete set of source keys. Clear the filters to return to the previous section layout.
+* **Sections.** Each group shows the translated and total key counts. Complete translation groups start collapsed.
+  Search and filters reveal matching rows even in previously closed sections. Long groups load in chunks of 200 rows.
+  Select a file reference below a key to open its definition. A missing translation links to the source file.
 * **Keyboard.** Enter moves to the next string, Shift+Enter inserts a line break (stored as `\n`), Alt+↓ / Alt+↑ jump to the next /
   previous untranslated string, opening its section if needed.
 * **Placeholder checks.** The tokens of the original (`__1__`, `__ITEM__iron-plate__`, `__CONTROL__build__`, plural blocks
@@ -675,7 +822,9 @@ language. Every language is a chip with its progress (percent and a small bar; t
   BOM and line endings are kept. New keys go into the file that mirrors the original's file (`locale/en/main.cfg` →
   `locale/de/main.cfg`), after the last key of their section. If the files change on disk while you hold unsaved edits (or the
   save is refused because they changed), a banner offers *Reload* (which discards your edits); without unsaved edits the table
-  just refreshes. Extra keys (not present in the source language) have a *Remove* button.
+  just refreshes. Save or discard edits before creating a language. Reload asks before discarding a draft.
+  The editor checks the stored revision and values before reporting success. Removing an extra key deletes its first
+  definition. If another definition remains, the editor shows its location so you can review it.
 * **New blocks.** Keys a building block wrote in English into this language (a `; fms: untranslated` line above the key) count
   as untranslated and are marked *English for now*; saving a translation for them removes that line.
 * **New language.** *New language…* creates `locale/<code>/` with an empty stub file (one comment line) for every file of the source
@@ -704,7 +853,7 @@ Limits: 5000 changes and 2 MB per request, 65536 characters per value. Not inclu
 | FMS009 | warning | no dependency on `base` |
 | FMS010 / FMS011 | warning | thumbnail missing / not 144x144 |
 | FMS012 | info | no `changelog.txt` |
-| FMS013 / FMS014 | warning | changelog does not match `info.json` version / malformed changelog |
+| FMS013 / FMS014 | warning | changelog does not match `info.json` version / malformed changelog or repeated version |
 | FMS015 | error | depends on a DLC mod (`space-age`, `quality`, `elevated-rails`) while `factorio_version` is below 2.0 |
 | FMS016 | info | `factorio_version` is well-formed but not one of 1.0, 1.1, 2.0, 2.1 |
 | FMS049 | error | the `base` dependency cannot be met by any release of `factorio_version` (e.g. `factorio_version` 1.1 with `base >= 2.0.0`): the game would refuse to load the mod |
@@ -756,12 +905,23 @@ English README is the reference.
 
 ## CI example
 
-```yaml
-- run: dotnet tool install --global FactorioModStudio.Cli
-- run: fmstudio validate
-- run: fmstudio pack
-- run: fmstudio smoke --factorio /path/to/headless/factorio --ticks 600
+Run `fmstudio init --ci` at the root of the mod repository. It creates `.github/workflows/fmstudio.yml`
+and, if missing, `fmstudio.json`. It keeps existing configuration and refuses to replace a different
+workflow. Set `modPath` if the mod lives in a subfolder. Make the default profile's dependencies and
+any configured save accessible on the runner. Keep local credentials and machine-specific paths out of Git.
+
+The workflow installs FactorioModStudio.Cli 0.5.0 from NuGet on Linux. That package must be available
+before the hosted job can run. On push or manual dispatch, it runs the following checks and saves the
+verified ZIP as the `tested-mod` artifact. Publication remains a separate action.
+
+```sh
+fmstudio validate
+fmstudio smoke --pack --install --json
 ```
+
+`--install` downloads a compatible Factorio headless server when needed. For a local run with an installed
+game, omit it. In packed mode the simulation report includes `archive` (filename in `dist/`) and `sha256`.
+The workflow requires a successful exit, a passing report and matching bytes before uploading that file.
 
 ## Contributing
 

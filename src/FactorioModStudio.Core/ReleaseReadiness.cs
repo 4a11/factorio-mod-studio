@@ -1,6 +1,8 @@
+using System.IO.Compression;
+
 namespace FactorioModStudio.Core;
 
-/// <param name="Id">"thumbnail", "changelog", "locale-name", "author", "errors" or "packed".</param>
+/// <param name="Id">"thumbnail", "changelog", "locale-name", "author", "errors", "packed" or "id-length".</param>
 /// <param name="Status">"ok", "warn", "fail" or "info".</param>
 public sealed record ReadinessCheck(string Id, string Status, string? Version = null, int? Count = null, string? File = null, int? Line = null);
 
@@ -9,7 +11,7 @@ public static class ReleaseReadiness
 {
     public const string Ok = "ok", Warn = "warn", Fail = "fail", Info = "info";
 
-    /// <summary>Always returns the same six checks in a fixed order.</summary>
+    /// <summary>Always returns the same seven checks in a fixed order.</summary>
     public static IReadOnlyList<ReadinessCheck> Evaluate(string modDirectory, ModOverview overview, string? distDirectory)
     {
         var name = overview.Info?.Name;
@@ -17,17 +19,20 @@ public static class ReleaseReadiness
 
         return new[]
         {
-            Thumbnail(modDirectory),
+            Thumbnail(modDirectory, overview),
             ChangelogEntry(modDirectory, version),
             LocaleName(modDirectory, name),
             Author(overview.Info?.Author),
             Errors(overview),
-            Packed(modDirectory, name, version, distDirectory)
+            Packed(modDirectory, name, version, distDirectory),
+            new ReadinessCheck("id-length", ModScaffolder.HasPortalIdLength(name) ? Ok : Fail,
+                Count: name?.Length ?? 0, File: "info.json")
         };
     }
 
-    private static ReadinessCheck Thumbnail(string modDirectory) =>
-        new("thumbnail", System.IO.File.Exists(Path.Combine(modDirectory, "thumbnail.png")) ? Ok : Warn);
+    private static ReadinessCheck Thumbnail(string modDirectory, ModOverview overview) =>
+        new("thumbnail", File.Exists(Path.Combine(modDirectory, "thumbnail.png")) &&
+            !overview.Issues.Any(i => i.Code == "FMS011") ? Ok : Warn);
 
     private static ReadinessCheck ChangelogEntry(string modDirectory, string? version)
     {
@@ -36,8 +41,10 @@ public static class ReleaseReadiness
         {
             try
             {
-                var entry = Changelog.Parse(System.IO.File.ReadAllLines(path).ToList()).Entries
-                    .FirstOrDefault(e => string.Equals(e.Version, version, StringComparison.Ordinal));
+                var parsed = Changelog.Parse(System.IO.File.ReadAllLines(path));
+                var duplicate = parsed.DuplicateEntries.FirstOrDefault(e => e.Version == version);
+                if (duplicate is not null) return new("changelog", Warn, version, File: "changelog.txt", Line: duplicate.Line);
+                var entry = parsed.Entries.FirstOrDefault(e => e.Version == version);
                 if (entry is not null) return new("changelog", Ok, version, File: "changelog.txt", Line: entry.Line);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* treated as missing */ }
@@ -55,7 +62,8 @@ public static class ReleaseReadiness
                 foreach (var language in LocaleData.Languages(modDirectory))
                 {
                     var data = LocaleData.Load(modDirectory, language);
-                    if (data.Find("mod-name", name) is not null && data.Find("mod-description", name) is not null)
+                    if (!string.IsNullOrWhiteSpace(data.Find("mod-name", name)) &&
+                        !string.IsNullOrWhiteSpace(data.Find("mod-description", name)))
                         return new("locale-name", Ok);
                 }
             }
@@ -82,21 +90,51 @@ public static class ReleaseReadiness
 
     private static ReadinessCheck Packed(string modDirectory, string? name, string? version, string? distDirectory)
     {
-        if (distDirectory is null || name is null || version is null) return new("packed", Info, version);
+        if (distDirectory is null || string.IsNullOrEmpty(name) || name.IndexOfAny(['/', '\\', ':']) >= 0 ||
+            !ModVersion.TryParse(version, out var parsed)) return new("packed", Info, version);
 
-        var zip = Path.Combine(distDirectory, $"{name}_{version}.zip");
-        if (!System.IO.File.Exists(zip)) return new("packed", Info, version);
+        var folder = $"{name}_{parsed}";
+        var zip = Path.Combine(distDirectory, folder + ".zip");
+        if (!File.Exists(zip)) return new("packed", Info, version);
 
         try
         {
-            var packedAt = System.IO.File.GetLastWriteTimeUtc(zip);
-            var changed = ModFiles.Enumerate(modDirectory, distDirectory)
-                .Any(f => System.IO.File.GetLastWriteTimeUtc(Path.Combine(modDirectory, f)) > packedAt);
-            return new("packed", changed ? Warn : Ok, version);
+            if ((File.GetAttributes(zip) & FileAttributes.ReparsePoint) != 0) return new("packed", Warn, version);
+            var files = ModFiles.Enumerate(modDirectory, distDirectory);
+            var packedAt = File.GetLastWriteTimeUtc(zip);
+            if (files.Any(f => File.GetLastWriteTimeUtc(Path.Combine(modDirectory, f)) > packedAt))
+                return new("packed", Warn, version);
+
+            using var archive = ZipFile.OpenRead(zip);
+            return new("packed", MatchesProject(archive, folder, modDirectory, files) ? Ok : Warn, version);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            return new("packed", Info, version);
+            return new("packed", Warn, version);
         }
+    }
+
+    // Deletions and files restored with their original timestamps escape the date check.
+    private static bool MatchesProject(ZipArchive archive, string folder, string root, IReadOnlyList<string> files)
+    {
+        if (archive.Entries.Count != files.Count) return false;
+        var sourceBuffer = new byte[32768];
+        var packedBuffer = new byte[sourceBuffer.Length];
+        foreach (var file in files)
+        {
+            var entry = archive.GetEntry($"{folder}/{file}");
+            if (entry is null) return false;
+            using var source = File.OpenRead(Path.Combine(root, file));
+            if (source.Length != entry.Length) return false;
+            using var packed = entry.Open();
+            int count;
+            while ((count = source.Read(sourceBuffer)) > 0)
+            {
+                packed.ReadExactly(packedBuffer.AsSpan(0, count));
+                if (!sourceBuffer.AsSpan(0, count).SequenceEqual(packedBuffer.AsSpan(0, count))) return false;
+            }
+            if (packed.ReadByte() != -1) return false;
+        }
+        return true;
     }
 }

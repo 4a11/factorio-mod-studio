@@ -190,6 +190,59 @@ public class FilesApiTests
     // ================================================================== mkdir
 
     [Fact]
+    public async Task Overview_PrototypeDetailsAreOptInAndIdentifyOnlyTheMissingName()
+    {
+        using var e = await Env.Create(env =>
+        {
+            env.Workspace.Write($"{Mod}/data.lua", """
+                data:extend({{type="item",name="first",stack_size=50},{type="item",name="second",stack_size=100}})
+                """);
+            env.Workspace.Write($"{Mod}/locale/en/test.cfg", "[item-name]\nsecond=Second\n");
+        });
+        var url = $"/api/mods/{await e.Id(Mod)}";
+        var standard = (await Send(e.Http, HttpMethod.Get, url)).Json;
+        Assert.False(standard.GetProperty("prototypes")[0].TryGetProperty("details", out _));
+        var detailed = (await Send(e.Http, HttpMethod.Get, url + "?prototypeDetails=true")).Json;
+        var prototypes = detailed.GetProperty("prototypes");
+        Assert.Equal(2, prototypes.GetArrayLength());
+        var first = prototypes[0].GetProperty("details");
+        Assert.Equal(50, first.GetProperty("stackSize").GetInt32());
+        Assert.True(first.GetProperty("missingName").GetBoolean());
+        Assert.False(prototypes[1].GetProperty("details").GetProperty("missingName").GetBoolean());
+        Assert.Equal(standard.GetProperty("issues").GetRawText(), detailed.GetProperty("issues").GetRawText());
+    }
+
+    [Fact]
+    public async Task Overview_FoldersAreOptInAndTrackEmptyFoldersOnDisk()
+    {
+        using var e = await Env.Create();
+        var id = await e.Id(Mod);
+        var url = $"/api/mods/{id}";
+        async Task<string[]> Folders()
+        {
+            var response = await Send(e.Http, HttpMethod.Get, url + "?includeFolders=true");
+            return response.Json.GetProperty("folders").EnumerateArray().Select(p => p.GetString()!).ToArray();
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await Mkdir(e.Http, id, "new/nested")).Status);
+        Assert.False((await Send(e.Http, HttpMethod.Get, url)).Json.TryGetProperty("folders", out _));
+        Assert.Contains("new/nested", await Folders());
+        Assert.Equal(HttpStatusCode.OK, (await Move(e.Http, id, "new/nested", "new/renamed")).Status);
+        Assert.DoesNotContain("new/nested", await Folders());
+        var deleted = await Delete(e.Http, id, "new/renamed");
+        Assert.DoesNotContain("new/renamed", await Folders());
+        Assert.Contains("new", await Folders());
+        Assert.Equal(HttpStatusCode.OK, (await Restore(e.Http, id, deleted.Str("trashId"))).Status);
+        Assert.Contains("new/renamed", await Folders());
+        foreach (var name in new[] { Ro, Zipped })
+        {
+            var readOnly = await Send(e.Http, HttpMethod.Get, $"/api/mods/{await e.Id(name)}?includeFolders=true");
+            Assert.Equal(HttpStatusCode.OK, readOnly.Status);
+            Assert.False(readOnly.Json.TryGetProperty("folders", out _));
+        }
+    }
+
+    [Fact]
     public async Task Mkdir_CreatesFolderWithParents_AndReturnsPath()
     {
         using var e = await Env.Create();
@@ -801,7 +854,7 @@ public class FilesApiTests
         if (OperatingSystem.IsWindows())
         {
             Assert.Equal("explorer.exe", Path.GetFileName(psi.FileName), ignoreCase: true);
-            Assert.Equal(new[] { select ? "/select," + full : full }, psi.ArgumentList.ToArray());
+            Assert.Equal(select ? new[] { "/select,", full } : new[] { full }, psi.ArgumentList.ToArray());
         }
         else if (OperatingSystem.IsMacOS())
         {
@@ -824,8 +877,7 @@ public class FilesApiTests
         var normalised = new ProcessStartInfo(psi.FileName);
         foreach (var arg in psi.ArgumentList)
         {
-            if (arg.StartsWith("/select,", StringComparison.Ordinal)) normalised.ArgumentList.Add("/select," + Norm(arg["/select,".Length..]));
-            else if (arg.StartsWith('-')) normalised.ArgumentList.Add(arg);
+            if (arg == "/select," || arg.StartsWith('-')) normalised.ArgumentList.Add(arg);
             else normalised.ArgumentList.Add(Norm(arg));
         }
         AssertRevealCall(normalised, Norm(expectedFull), select);

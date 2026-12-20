@@ -113,7 +113,7 @@ public sealed class MainWindow : Window
             var context = ProjectContext.Load(Directory.GetCurrentDirectory());
             Directory.CreateDirectory(context.WorkspaceDirectory);
             var options = new UiOptions(Port: 0, FactorioExecutable: NewestFactorio(context), WorkspaceDirectory: context.WorkspaceDirectory,
-                Restart: Restart);
+                Restart: Restart) { Desktop = true };
             _ui = await Task.Run(() => UiServer.StartAsync(context, options));
             // Without WebKitGTK the web view does not fail: it shows a bare "NativeWebView is not supported on this
             // platform/configuration." So look for the library first and say what to install.

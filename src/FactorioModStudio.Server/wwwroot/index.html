@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Factorio Mod Studio</title>
   <meta name="fms-token" content="{{FMS_TOKEN}}">
+  <meta name="fms-archive-manager" content="{{FMS_ARCHIVE_MANAGER}}">
   <meta name="color-scheme" content="light dark">
   <script src="/theme-init.js"></script>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -32,16 +33,21 @@
         <input id="mod-search" type="search" placeholder="Search mods" aria-label="Search mods" autocomplete="off" data-i18n-placeholder="sidebar.search" data-i18n-aria-label="sidebar.search">
         <span id="mod-count" class="count-pill" aria-live="polite"></span>
       </div>
+      <button id="palette-open" type="button" class="palette-open" data-testid="palette-open" aria-haspopup="dialog" title="Quick open and commands" data-i18n-title="ui.palette.open">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <circle cx="10.5" cy="10.5" r="7"></circle>
+          <path d="M16 16l5 5"></path>
+        </svg>
+        <span data-i18n="ui.palette.openShort">Quick Open…</span>
+        <kbd aria-hidden="true"></kbd>
+      </button>
       <input id="zip-input" type="file" accept=".zip,application/zip" multiple hidden>
       <input id="folder-input" type="file" webkitdirectory hidden>
       <div id="import-status" class="import-status" role="status" aria-live="polite" hidden></div>
       <nav id="mod-list" aria-label="Mods" data-i18n-aria-label="sidebar.mods"></nav>
       <footer class="sidebar-footer">
         <div id="update-notice" class="update-notice" data-testid="update-notice" role="status" hidden></div>
-        <div class="footer-top">
-          <div class="live" id="live-status" role="status"></div>
-          <button id="palette-open" type="button" class="palette-open" data-testid="palette-open" aria-label="Quick open and commands" title="Quick open and commands" data-i18n-aria-label="ui.palette.open" data-i18n-title="ui.palette.open" data-i18n="ui.palette.openShort">Go to…</button>
-        </div>
+        <div class="live" id="live-status" role="status"></div>
         <div class="footer-controls">
           <select id="theme-select" data-testid="theme-select" aria-label="Theme" data-i18n-aria-label="ui.theme.label" title="Theme" data-i18n-title="ui.theme.label">
             <option value="auto" data-i18n="ui.theme.auto">Auto</option>
@@ -89,49 +95,68 @@
   <dialog id="new-mod-dialog" aria-labelledby="nm-heading">
     <form id="nm-form" novalidate autocomplete="off">
       <h2 id="nm-heading" data-i18n="dialog.heading">New mod</h2>
-      <div class="nm-field">
-        <label for="nm-name" data-i18n="dialog.name">Name</label>
-        <input id="nm-name" type="text" maxlength="100" spellcheck="false" autocapitalize="off" required aria-describedby="nm-name-hint">
-        <p id="nm-name-hint" class="small muted nm-hint" aria-live="polite">Letters, digits, "-" and "_"; also the folder name.</p>
-      </div>
-      <div class="nm-field">
-        <label for="nm-version" data-i18n="newmod.version">Factorio version</label>
-        <div class="nm-version-row">
-          <select id="nm-version">
-            <option value="1.1">1.1</option>
-            <option value="2.0" selected>2.0</option>
-            <option value="2.1">2.1</option>
-            <option value="other" data-i18n="newmod.versionOther">other…</option>
-          </select>
-          <input id="nm-version-custom" type="text" maxlength="9" inputmode="decimal" spellcheck="false" autocomplete="off" placeholder="2.2" aria-label="Factorio version" data-i18n-aria-label="newmod.versionCustom" hidden>
+      <fieldset id="nm-fields">
+        <div class="nm-top">
+          <div class="nm-field">
+            <label for="nm-title" data-i18n="dialog.title">Title</label>
+            <input id="nm-title" type="text" maxlength="100" data-i18n-placeholder="newmod.example" autofocus>
+          </div>
+          <div class="nm-field">
+            <label for="nm-version" data-i18n="newmod.version">Factorio version</label>
+            <div class="nm-version-row">
+              <select id="nm-version">
+                <option value="1.1">1.1</option>
+                <option value="2.0" selected>2.0</option>
+                <option value="2.1">2.1</option>
+                <option value="other" data-i18n="newmod.versionOther">other…</option>
+              </select>
+              <input id="nm-version-custom" type="text" maxlength="9" inputmode="decimal" spellcheck="false" placeholder="2.2" data-i18n-aria-label="newmod.versionCustom" aria-describedby="nm-version-hint" hidden>
+            </div>
+          </div>
         </div>
-        <p id="nm-version-hint" class="small muted nm-hint" aria-live="polite"></p>
-      </div>
-      <fieldset class="nm-templates" id="nm-templates">
-        <legend data-i18n="dialog.template">Template</legend>
-        <div id="nm-template-list"></div>
+        <p id="nm-version-hint" class="small nm-hint bad" aria-live="polite"></p>
+        <div class="nm-field">
+          <div class="nm-id-label">
+            <label for="nm-name" data-i18n="dialog.name">Mod ID</label>
+            <button type="button" class="linklike small" id="nm-auto" data-i18n="newmod.auto" hidden>Use title</button>
+          </div>
+          <input id="nm-name" type="text" class="mono" minlength="4" spellcheck="false" autocapitalize="off" placeholder="copper-workshop" required aria-describedby="nm-name-hint nm-portal-status">
+          <p id="nm-name-hint" class="small muted nm-hint" aria-live="polite"></p>
+          <div class="nm-portal small">
+            <label><input id="nm-portal" type="checkbox" checked><span data-i18n="newmod.portal.label">Check ID on mods.factorio.com</span></label>
+            <span id="nm-portal-status" role="status" aria-live="polite"></span>
+            <button type="button" class="linklike small" id="nm-portal-retry" data-i18n="build.get.retry" hidden>Retry</button>
+          </div>
+          <div id="nm-portal-options" class="small muted" aria-live="polite"></div>
+        </div>
+        <fieldset class="nm-templates" id="nm-templates">
+          <legend data-i18n="dialog.template">Template</legend>
+          <div id="nm-template-list"></div>
+        </fieldset>
+        <details id="nm-content">
+          <summary><span data-i18n="content.start">Starting content</span><span id="nm-count" class="small muted"></span></summary>
+          <p id="nm-content-hint" class="small muted nm-hint"></p>
+          <div id="nm-content-list" class="nm-content-list"></div>
+        </details>
+        <details id="nm-metadata">
+          <summary data-i18n="newmod.metadata">Author and description</summary>
+          <div class="nm-field">
+            <label for="nm-author"><span data-i18n="dialog.author">Author</span> <span class="muted small" data-i18n="dialog.optionalRemembered">(optional, remembered)</span></label>
+            <input id="nm-author" type="text" maxlength="100" data-i18n-placeholder="dialog.authorPlaceholder">
+          </div>
+          <div class="nm-field">
+            <label for="nm-description" data-i18n="dialog.description">Description</label>
+            <textarea id="nm-description" rows="2" maxlength="500"></textarea>
+          </div>
+        </details>
       </fieldset>
-      <fieldset class="nm-templates nm-content" id="nm-content">
-        <legend><span data-i18n="content.start">Starting content</span> <span class="muted small" data-i18n="dialog.optional">(optional)</span></legend>
-        <p id="nm-content-hint" class="small muted nm-hint"></p>
-        <div id="nm-content-list" class="nm-content-list"></div>
-      </fieldset>
-      <div class="nm-field">
-        <label for="nm-title"><span data-i18n="dialog.title">Title</span> <span class="muted small" data-i18n="dialog.optional">(optional)</span></label>
-        <input id="nm-title" type="text" maxlength="100">
-      </div>
-      <div class="nm-field">
-        <label for="nm-author"><span data-i18n="dialog.author">Author</span> <span class="muted small" data-i18n="dialog.optionalRemembered">(optional, remembered)</span></label>
-        <input id="nm-author" type="text" maxlength="100" placeholder="Your Name" data-i18n-placeholder="dialog.authorPlaceholder">
-      </div>
-      <div class="nm-field">
-        <label for="nm-description"><span data-i18n="dialog.description">Description</span> <span class="muted small" data-i18n="dialog.optional">(optional)</span></label>
-        <textarea id="nm-description" rows="2" maxlength="500" placeholder="A Factorio mod created with Factorio Mod Studio."></textarea>
-      </div>
-      <div id="nm-status" class="nm-status" role="status" aria-live="polite"></div>
-      <div class="nm-actions">
-        <button type="button" id="nm-cancel" data-i18n="dialog.cancel">Cancel</button>
-        <button type="submit" id="nm-create" class="primary" data-i18n="dialog.create">Create</button>
+      <div class="nm-footer">
+        <div id="nm-status" class="nm-status" role="status" aria-live="polite"></div>
+        <div class="nm-actions">
+          <span id="nm-entry" class="small muted"></span>
+          <button type="button" id="nm-cancel" data-i18n="dialog.cancel">Cancel</button>
+          <button type="submit" id="nm-create" class="primary" data-i18n="dialog.create" disabled>Create mod</button>
+        </div>
       </div>
     </form>
   </dialog>

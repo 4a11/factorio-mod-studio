@@ -20,6 +20,22 @@ public class FactorioInstallationsTests
 
     private static readonly IReadOnlyList<RegisteredInstallation> NoRegistered = Array.Empty<RegisteredInstallation>();
 
+    [Fact]
+    public void Candidates_SessionPathIsCheckedAndMergedWithoutLosingOtherSources()
+    {
+        using var root = new TempDir();
+        var exe = root.Write("game/bin/x64/factorio.exe", "");
+        var other = root.Write("other/bin/x64/factorio.exe", "");
+        var invalid = root.Write("other/bin/x64/other.exe", "");
+        var context = Ctx(root, other);
+        var list = FactorioInstallations.Candidates(context, [new(exe, "Test")], exe);
+        var session = Assert.Single(list, entry => entry.Path == exe);
+        Assert.Equal("Test", session.Label);
+        Assert.Equal(new[] { "cli", "ui" }, session.Sources);
+        Assert.Contains(list, entry => entry.Path == other && entry.Sources.Contains("config"));
+        Assert.DoesNotContain(FactorioInstallations.Candidates(context, NoRegistered, invalid), entry => entry.Path == invalid);
+    }
+
     private static List<FactorioInstallation> Cands(TempDir root, ProjectContext ctx, params RegisteredInstallation[] reg) =>
         FactorioInstallations.Candidates(ctx, reg).Where(c => Under(c.Path, root.Path)).ToList();
 
@@ -1233,7 +1249,7 @@ public class FactorioScaffoldVersionTests
         using var parent = new TempDir();
         try
         {
-            var r = ModScaffolder.Create(new ScaffoldRequest("nl", "empty", FactorioVersion: version), parent.Path);
+            var r = ModScaffolder.Create(new ScaffoldRequest("newline", "empty", FactorioVersion: version), parent.Path);
             var v = Info(r.Folder).GetProperty("factorio_version").GetString()!;
             Assert.True(v == "2.0", $"info.json factorio_version is '{v}' (escaped: {System.Text.Json.JsonSerializer.Serialize(v)})");
         }
@@ -1246,7 +1262,7 @@ public class FactorioScaffoldVersionTests
     public void NonAsciiDigits_AreRejectedOrHarmless_NeverACrash(string version)
     {
         using var parent = new TempDir();
-        try { ModScaffolder.Create(new ScaffoldRequest("uni", "empty", FactorioVersion: version), parent.Path); }
+        try { ModScaffolder.Create(new ScaffoldRequest("unicode", "empty", FactorioVersion: version), parent.Path); }
         catch (FmsException) { }
     }
 

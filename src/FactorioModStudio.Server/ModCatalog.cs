@@ -181,16 +181,17 @@ internal sealed class ModCatalog
     public string Materialize(CatalogEntry entry) =>
         entry.Kind == "zip" ? ModExtractor.ExtractToCache(entry.Path, _cacheRoot) : entry.Path;
 
-    public ModOverview Overview(CatalogEntry entry)
+    public ModOverview Overview(CatalogEntry entry, bool includeFolders = false, bool prototypeDetails = false)
     {
         var directory = Materialize(entry);
 
         // Mods being edited change while the UI is open: never cache them.
-        if (entry.Editable) return ModInspector.Inspect(directory);
+        if (entry.Editable) return ModInspector.Inspect(directory, validate: true, includeFolders: includeFolders, prototypeDetails: prototypeDetails);
 
         // Read-only mods can still change on disk; the key includes the last write time of the entry point.
         var stamp = (entry.Kind == "zip" ? File.GetLastWriteTimeUtc(entry.Path) : Directory.GetLastWriteTimeUtc(entry.Path)).Ticks;
-        return _overviews.GetOrAdd($"{entry.Id}:{stamp}", _ => ModInspector.Inspect(directory, validate: entry.Source != "game"));
+        return _overviews.GetOrAdd($"{entry.Id}:{stamp}:{prototypeDetails}", _ =>
+            ModInspector.Inspect(directory, validate: entry.Source != "game", includeFolders: false, prototypeDetails: prototypeDetails));
     }
 
     internal static string IdFor(string path) =>

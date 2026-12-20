@@ -269,10 +269,10 @@ export function createBottomPanel({ el, api, uiState, buildView, search, mount, 
     const startedAt = Date.parse(latest.startedAt);
     const endedAt = latest.finishedAt ? Date.parse(latest.finishedAt) : Date.now();
     const elapsed = Number.isFinite(startedAt) ? formatElapsed(endedAt - startedAt) : '';
-    const shownState = latest.state === 'queued' ? 'running' : latest.state;
+    const shownState = latest.state === 'queued' ? 'running' : latest.displayState;
     outputTitle.dataset.state = shownState;
     outputTitle.dataset.kind = latest.kind;
-    outputTitle.textContent = t('ui.output.title', { kind: kindText(latest.kind), state: stateText(latest.state), elapsed });
+    outputTitle.textContent = t('ui.output.title', { kind: kindText(latest.kind), state: stateText(latest.displayState), elapsed });
     const log = logFor(latest);
     if (log) writeLog(latest.id, log.lines, log.truncated);
     else if (s.renderedId !== latest.id) { logText.data = ''; s.renderedId = latest.id; s.renderedCount = 0; }

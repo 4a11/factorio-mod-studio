@@ -6,7 +6,7 @@
 // focus and the collapsed groups survive live updates. Messages, codes and paths come from mods and are only set as text.
 
 import { t } from '/i18n.js';
-import { SEVERITIES, GROUPINGS, countBySeverity, filterIssues, groupIssues, issuesAsText } from '/problems-logic.js';
+import { SEVERITIES, GROUPINGS, countBySeverity, problemResults, groupIssues, issuesAsText } from '/problems-logic.js';
 
 const GROUPING_KEY = 'fms.problems.grouping';
 const GROUP_LIMIT = 20; // rows shown per group before "Show N more"
@@ -14,11 +14,15 @@ const LIST_LIMIT = 200; // rows of the flat list before "Show N more"
 const TOAST_MS = 4000;
 
 /**
- * @param {{ el: Function, getModId: () => string|null, openFile: (path: string, line?: number) => any, canQuickFix: () => boolean, quickFix: (issue: object) => Promise<void> }} host
+ * @param {{ el: Function, getModId: () => string|null, openFile: (path: string, line?: number) => any, showFiles: () => void, canQuickFix: () => boolean, quickFix: (issue: object) => Promise<void> }} host
  */
-export function createProblemsView({ el, getModId, openFile, canQuickFix, quickFix }) {
+export function createProblemsView({ el, getModId, openFile, showFiles, canQuickFix, quickFix }) {
   const s = {
     issues: [],
+    available: false,
+    paths: new Set(),
+    scope: null,
+    filteredCollapsed: new Set(),
     text: '',
     hidden: new Set(), // severities switched off
     grouping: 'rule',
@@ -29,12 +33,13 @@ export function createProblemsView({ el, getModId, openFile, canQuickFix, quickF
   try { const g = localStorage.getItem(GROUPING_KEY); if (GROUPINGS.includes(g)) s.grouping = g; } catch { /* storage unavailable */ }
 
   const collapsed = () => {
+    if (filtering()) return s.filteredCollapsed;
     const id = getModId();
     if (!s.collapsed.has(id)) s.collapsed.set(id, new Set());
     return s.collapsed.get(id);
   };
   const groupId = (key) => `${s.grouping}:${key}`;
-  const filtering = () => s.text.trim() !== '' || s.hidden.size > 0;
+  const filtering = () => !!s.scope || s.text.trim() !== '' || s.hidden.size > 0;
 
   // ------------------------------------------------------------ persistent structure
 
@@ -42,24 +47,27 @@ export function createProblemsView({ el, getModId, openFile, canQuickFix, quickF
   const copyLabel = el('span');
   const copyBtn = el('button', { type: 'button', class: 'files-btn', 'data-testid': 'problems-copy', onclick: () => copyList() },
     el('span', { class: 'files-btn-icon', 'aria-hidden': 'true', text: '⧉' }), copyLabel);
-  const actions = el('div', { class: 'files-actions' }, copyBtn);
+  const scopeBtn = el('button', { type: 'button', class: 'problems-scope mono', hidden: true,
+    onclick: () => { s.scope = null; filterChanged(); filter.focus(); } });
+  const clearBtn = el('button', { type: 'button', class: 'linklike small', 'data-testid': 'problems-clear', onclick: clearFilters });
 
   const filter = el('input', { type: 'search', class: 'files-filter', 'data-testid': 'problems-filter', autocomplete: 'off', spellcheck: 'false' });
-  filter.addEventListener('input', () => { s.text = filter.value; renderBody(); });
+  filter.addEventListener('input', () => { s.text = filter.value; filterChanged(); });
   const toggles = Object.fromEntries(SEVERITIES.map((severity) => {
     const label = el('span');
     const count = el('span', { class: 'files-count' });
     const button = el('button', { type: 'button', class: `files-toggle problems-toggle ${severity}`, 'data-testid': `problems-toggle-${severity}`, 'aria-pressed': 'true',
-      onclick: () => { if (s.hidden.has(severity)) s.hidden.delete(severity); else s.hidden.add(severity); renderBody(); } },
+      onclick: () => { if (s.hidden.has(severity)) s.hidden.delete(severity); else s.hidden.add(severity); filterChanged(); } },
     el('span', { class: `problems-dot ${severity}`, 'aria-hidden': 'true' }), label, count);
     return [severity, { button, label, count }];
   }));
   const switchButtons = Object.fromEntries(GROUPINGS.map((g) => [g, el('button', { type: 'button', 'data-testid': `problems-group-${g}`, onclick: () => setGrouping(g) })]));
   const groupSwitch = el('div', { class: 'files-switch', role: 'group' }, ...GROUPINGS.map((g) => switchButtons[g]));
   const foldBtn = el('button', { type: 'button', 'data-testid': 'problems-fold-all', onclick: () => foldAll() });
-  const summary = el('span', { class: 'muted small files-summary', 'data-testid': 'problems-summary' });
-  const viewBar = el('div', { class: 'files-viewbar' }, filter, ...SEVERITIES.map((sev) => toggles[sev].button), groupSwitch, foldBtn, summary);
-  const toolbar = el('div', { class: 'files-toolbar' }, actions, viewBar);
+  const summary = el('span', { class: 'muted small files-summary', 'data-testid': 'problems-summary', role: 'status' });
+  const viewBar = el('div', { class: 'files-viewbar' }, filter, ...SEVERITIES.map(sev => toggles[sev].button));
+  const actions = el('div', { class: 'files-actions' }, groupSwitch, foldBtn, scopeBtn, clearBtn, summary, copyBtn);
+  const toolbar = el('div', { class: 'files-toolbar' }, viewBar, actions);
   const body = el('div', { class: 'problems-body' });
   const tip = el('p', { class: 'muted small files-tip' });
   root.append(toolbar, body, tip);
@@ -94,24 +102,34 @@ export function createProblemsView({ el, getModId, openFile, canQuickFix, quickF
   }
 
   function copyList() {
-    const shown = filterIssues(s.issues, { text: s.text, hidden: s.hidden });
+    const shown = problemResults(s.issues, s).shown;
     if (shown.length) copyText(issuesAsText(shown), t('problems.copied', { n: shown.length }));
   }
 
   function foldAll() {
     const set = collapsed();
-    const keys = groupIssues(filterIssues(s.issues, { text: s.text, hidden: s.hidden }), s.grouping).map((g) => groupId(g.key));
+    const keys = groupIssues(problemResults(s.issues, s).shown, s.grouping).map((g) => groupId(g.key));
     if (foldBtn.dataset.mode === 'collapse') keys.forEach((k) => set.add(k));
     else keys.forEach((k) => set.delete(k));
     renderBody();
   }
 
-  function clearFilters() {
-    s.text = '';
-    filter.value = '';
-    s.hidden.clear();
+  function filterChanged() {
+    s.filteredCollapsed.clear();
+    s.showAll.clear();
     renderBody();
+  }
+
+  function selectScope(scope) {
+    s.scope = scope;
+    s.text = filter.value = '';
+    s.hidden.clear();
+    filterChanged();
     filter.focus();
+  }
+
+  function clearFilters() {
+    selectScope(null);
   }
 
   // ------------------------------------------------------------ rendering
@@ -130,22 +148,30 @@ export function createProblemsView({ el, getModId, openFile, canQuickFix, quickF
 
   function renderBody() {
     renderToolbar();
-    const counts = countBySeverity(s.issues);
+    closeMenu(false);
+    const { counts, shown } = problemResults(s.issues, s);
+    const scope = s.scope?.file || s.scope?.code;
+    scopeBtn.hidden = !scope;
+    if (scope) {
+      scopeBtn.textContent = scope + ' ×';
+      scopeBtn.title = t('problems.removeScope', { value: scope });
+      scopeBtn.setAttribute('aria-label', scopeBtn.title);
+    }
+    clearBtn.hidden = !filtering();
+    clearBtn.textContent = t('problems.clear');
     for (const severity of SEVERITIES) {
       const { button, label, count } = toggles[severity];
       label.textContent = t(`problems.sev.${severity}`);
       count.textContent = String(counts[severity]);
       button.setAttribute('aria-pressed', s.hidden.has(severity) ? 'false' : 'true');
-      button.hidden = counts[severity] === 0 && !s.hidden.has(severity); // counters hidden when zero
+      button.disabled = counts[severity] === 0 && !s.hidden.has(severity);
     }
-    const shown = filterIssues(s.issues, { text: s.text, hidden: s.hidden });
     const groups = groupIssues(shown, s.grouping);
     summary.textContent = filtering()
-      ? `${t('count.problem', { n: shown.length })} / ${s.issues.length}`
+      ? t('prototypes.showing', { shown: shown.length, total: s.issues.length })
       : t('count.problem', { n: s.issues.length });
     copyBtn.disabled = shown.length === 0;
-    actions.hidden = s.issues.length === 0;
-    viewBar.hidden = s.issues.length === 0;
+    actions.hidden = viewBar.hidden = !s.available || (!s.issues.length && !filtering());
     tip.hidden = s.issues.length === 0;
 
     const grouped = s.grouping !== 'list';
@@ -154,6 +180,10 @@ export function createProblemsView({ el, getModId, openFile, canQuickFix, quickF
     foldBtn.dataset.mode = allOpen ? 'collapse' : 'expand';
     foldBtn.textContent = t(allOpen ? 'files.collapseAll' : 'files.expandAll');
 
+    if (!s.available) {
+      body.replaceChildren(el('div', { class: 'files-empty', role: 'alert', text: t('problems.unavailable') }));
+      return;
+    }
     if (!s.issues.length) {
       body.replaceChildren(el('div', { class: 'files-empty problems-empty', 'data-testid': 'problems-empty' },
         el('div', { class: 'problems-ok', text: t('problems.none') }),
@@ -162,20 +192,26 @@ export function createProblemsView({ el, getModId, openFile, canQuickFix, quickF
     }
     if (!shown.length) {
       body.replaceChildren(el('div', { class: 'files-empty', 'data-testid': 'problems-no-match' },
-        el('span', { text: t('problems.noMatch') + ' ' }),
-        el('button', { type: 'button', class: 'linklike', 'data-testid': 'problems-clear', onclick: clearFilters, text: t('problems.clear') })));
+        el('span', { text: t('problems.noMatch') })));
       return;
     }
     const list = el('div', { class: `problems-list${grouped ? '' : ' flat'}`, 'data-testid': 'problems-list', role: 'list' });
+    let drawn = 0;
     for (const group of groups) {
       if (grouped) list.append(groupHeader(group));
       if (grouped && collapsed().has(groupId(group.key))) continue;
       const limit = s.showAll.has(groupId(group.key)) ? Infinity : grouped ? GROUP_LIMIT : LIST_LIMIT;
       for (const issue of group.items.slice(0, limit)) list.append(row(issue));
+      drawn += Math.min(group.items.length, limit);
       if (group.items.length > limit) {
+        const start = drawn;
         const rest = group.items.length - limit;
         list.append(el('button', { type: 'button', class: 'linklike small problems-more-rows', 'data-testid': 'problems-show-more',
-          onclick: () => { s.showAll.add(groupId(group.key)); renderBody(); }, text: t('problems.showMore', { n: rest }) }));
+          onclick: () => {
+            s.showAll.add(groupId(group.key));
+            renderBody();
+            body.querySelectorAll('.problems-row')[start]?.focus();
+          }, text: t('problems.showMore', { n: rest }) }));
       }
     }
     body.replaceChildren(list);
@@ -184,12 +220,17 @@ export function createProblemsView({ el, getModId, openFile, canQuickFix, quickF
   function groupHeader(group) {
     const open = !collapsed().has(groupId(group.key));
     const title = s.grouping === 'rule'
-      ? [el('span', { class: 'mono problems-code', text: group.key || '—' }), el('span', { class: 'muted problems-sample', text: group.items[0].message ?? '' })]
+      ? [el('span', { class: 'mono problems-code', text: group.key || '—' }), !open && el('span', { class: 'muted problems-sample', text: group.items[0].message ?? '' })]
       : [el('span', { class: 'mono problems-file', text: group.key || t('problems.noFile') })];
     const counts = countBySeverity(group.items);
     return el('button', {
       type: 'button', class: 'problems-group', 'data-testid': 'problems-group', 'data-key': group.key, 'aria-expanded': open ? 'true' : 'false',
-      onclick: () => { const set = collapsed(); if (open) set.add(groupId(group.key)); else set.delete(groupId(group.key)); renderBody(); },
+      onclick: () => {
+        const set = collapsed();
+        if (open) set.add(groupId(group.key)); else set.delete(groupId(group.key));
+        renderBody();
+        [...body.querySelectorAll('.problems-group')].find(item => item.dataset.key === group.key)?.focus({ preventScroll: true });
+      },
     },
     el('span', { class: 'problems-chevron', 'aria-hidden': 'true', text: open ? '▾' : '▸' }),
     el('span', { class: `problems-dot ${group.severity}`, 'aria-hidden': 'true' }),
@@ -198,28 +239,52 @@ export function createProblemsView({ el, getModId, openFile, canQuickFix, quickF
       ...SEVERITIES.filter((sev) => counts[sev] > 0).map((sev) => el('span', { class: `files-count problems-count ${sev}`, title: t(`problems.sev.${sev}`), text: String(counts[sev]) }))));
   }
 
+  function fixLabel(issue) {
+    if (!canQuickFix()) return '';
+    if (issue.pathCaseFix) return t('problems.menu.fixPathCase');
+    if (issue.localeKeyFix) return t('problems.menu.addLocaleKey');
+    return '';
+  }
+
+  async function prepareFix(issue) {
+    const mod = getModId();
+    try {
+      await quickFix(issue);
+      if (mod === getModId()) showToast(t('problems.fixDraft'));
+    } catch (error) {
+      if (mod === getModId()) showToast(error.message, true);
+    }
+  }
+
   function row(issue) {
     const file = typeof issue.file === 'string' ? issue.file : '';
     const line = Number.isInteger(issue.line) && issue.line > 0 ? issue.line : 0;
+    const exists = file && s.paths.has(file);
+    const fix = fixLabel(issue);
     const where = s.grouping === 'file' ? (line ? `:${line}` : '') : (file ? `${file}${line ? `:${line}` : ''}` : '');
-    const more = el('button', { type: 'button', class: 'files-more', tabindex: '-1', 'data-testid': 'problems-row-menu', 'aria-label': t('problems.menuLabel'), text: '⋯' });
+    const more = el('button', { type: 'button', class: 'files-more', 'aria-haspopup': 'menu', 'data-testid': 'problems-row-menu', 'aria-label': t('problems.menuLabel'), text: '⋯' });
     const node = el('div', {
-      class: `problems-row${file ? '' : ' no-file'}`, role: 'listitem', tabindex: '0', 'data-testid': 'problem-item',
+      class: `problems-row${exists ? '' : ' no-file'}`, role: 'listitem', tabindex: '0', 'data-testid': 'problem-item',
       'data-severity': issue.severity, 'data-code': issue.code ?? '', 'data-file': file, 'data-line': line ? String(line) : '',
-      title: file ? t('problems.openTitle', { where: `${file}${line ? `:${line}` : ''}` }) : null,
+      title: exists ? t('problems.openTitle', { where: `${file}${line ? `:${line}` : ''}` }) : null,
     },
     el('span', { class: `badge ${issue.severity}`, text: t(`severity.${issue.severity}`) }),
     s.grouping !== 'rule' && el('span', { class: 'mono problems-code', text: issue.code ?? '' }),
     el('span', { class: 'problems-message', text: issue.message ?? '' }),
-    where && el('span', { class: 'mono problems-where', text: where }),
+    fix && el('button', { type: 'button', class: 'problems-fix', 'data-testid': 'problems-quick-fix',
+      text: fix, onclick: () => prepareFix(issue) }),
+    exists && where && el('span', { class: 'mono problems-where', text: where }),
+    file && !exists && el('span', { class: 'problems-missing muted small', title: file },
+      where && el('span', { class: 'mono', text: where + ' · ' }), t('problems.missingFile')),
     more);
-    const open = () => { if (file) openFile(file, line || undefined); };
+    const open = () => { if (exists) openFile(file, line || undefined); };
     node.addEventListener('click', (e) => {
       if (e.target.closest('.files-more')) { const r = more.getBoundingClientRect(); openMenu(issue, r.left, r.bottom, node); return; }
-      open();
+      if (!e.target.closest('button')) open();
     });
     node.addEventListener('contextmenu', (e) => { e.preventDefault(); openMenu(issue, e.clientX, e.clientY, node); });
     node.addEventListener('keydown', (e) => {
+      if (e.target !== node) return;
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
       else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { e.preventDefault(); const r = node.getBoundingClientRect(); openMenu(issue, r.left + 24, r.bottom, node); }
       else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -243,21 +308,18 @@ export function createProblemsView({ el, getModId, openFile, canQuickFix, quickF
 
   function openMenu(issue, x, y, node) {
     const items = [];
-    const add = (text, run, testid) => items.push(el('button', { type: 'button', role: 'menuitem', tabindex: '-1', 'data-testid': `problems-menu-${testid}`, text, onclick: () => { closeMenu(false); run(); } }));
+    const add = (text, run, testid) => items.push(el('button', { type: 'button', role: 'menuitem', tabindex: '-1', 'data-testid': `problems-menu-${testid}`, text, onclick: () => { closeMenu(); run(); } }));
     const file = typeof issue.file === 'string' ? issue.file : '';
     const line = Number.isInteger(issue.line) && issue.line > 0 ? issue.line : 0;
-    if (canQuickFix() && (issue.pathCaseFix || issue.localeKeyFix)) {
-      add(t(issue.pathCaseFix ? 'problems.menu.fixPathCase' : 'problems.menu.addLocaleKey'), async () => {
-        try { await quickFix(issue); }
-        catch (error) { showToast(error.message, true); }
-      }, 'quick-fix');
-    }
-    if (file) add(t('problems.menu.open'), () => openFile(file, line || undefined), 'open');
+    const fix = fixLabel(issue);
+    if (fix) add(fix, () => prepareFix(issue), 'quick-fix');
+    if (file && s.paths.has(file)) add(t('problems.menu.open'), () => openFile(file, line || undefined), 'open');
+    else if (file) add(t('readiness.action.files'), showFiles, 'files');
     add(t('problems.menu.copy'), () => copyText(issuesAsText([issue]), t('problems.copied', { n: 1 })), 'copy');
     if (issue.code) {
-      add(t('problems.menu.onlyRule', { code: issue.code }), () => { s.text = issue.code; filter.value = issue.code; s.hidden.clear(); renderBody(); }, 'only-rule');
+      add(t('problems.menu.onlyRule', { code: issue.code }), () => selectScope({ code: issue.code }), 'only-rule');
     }
-    if (file) add(t('problems.menu.onlyFile'), () => { s.text = file; filter.value = file; s.hidden.clear(); renderBody(); }, 'only-file');
+    if (file) add(t('problems.menu.onlyFile'), () => selectScope({ file }), 'only-file');
     menuReturn = node;
     menu.replaceChildren(...items);
     menu.hidden = false;
@@ -284,6 +346,15 @@ export function createProblemsView({ el, getModId, openFile, canQuickFix, quickF
 
   return {
     element: root,
+    filter,
+    focusSeverity(severity) {
+      s.lastMod = getModId();
+      s.text = filter.value = '';
+      s.hidden = new Set(SEVERITIES.filter((level) => level !== severity));
+      s.scope = null;
+      s.showAll.clear();
+      s.filteredCollapsed.clear();
+    },
     /** Shows the issues of the current mod; another mod starts with the filters cleared. */
     show(overview) {
       const id = getModId();
@@ -292,9 +363,14 @@ export function createProblemsView({ el, getModId, openFile, canQuickFix, quickF
         s.text = '';
         filter.value = '';
         s.hidden.clear();
+        s.scope = null;
+        s.filteredCollapsed.clear();
         s.showAll.clear();
+        toast.hidden = true;
       }
-      s.issues = Array.isArray(overview?.issues) ? overview.issues : [];
+      s.available = Array.isArray(overview?.issues);
+      s.issues = s.available ? overview.issues : [];
+      s.paths = new Set((overview?.files ?? []).map(f => f.path));
       renderBody();
       return root;
     },
