@@ -13,15 +13,30 @@ Wszystko działa na Twoim komputerze, obok Twojego ulubionego edytora kodu.
 >
 > To tłumaczenie części wprowadzającej. Pełna dokumentacja jest [po angielsku](README.md#documentation); w razie rozbieżności obowiązuje angielskie README.
 
-![The Overview tab: release readiness, counts and the prototypes a mod changes](docs/images/overview.png)
+W wersji **0.5** możesz przejrzeć zmiany wersji i dziennika zmian, a potem przetestować ZIP w osobnym profilu Factorio. Przed wysłaniem Studio ponownie sprawdza archiwum.
 
-| Files | Localization |
-| --- | --- |
-| ![The Files tab: the file tree with entry points and unused files](docs/images/files.png) | ![The Localization tab: progress per language and the side-by-side editor](docs/images/localization.png) |
+![Pomyślny test archiwum ZIP Copper Workshop w Factorio](docs/images/build.png)
 
-| Prototypes | Resources |
+<details>
+<summary>Zobacz Copper Workshop w Studio 0.5</summary>
+
+| Właściwości pieca | Karty receptur |
 | --- | --- |
-| ![The Prototypes tab: everything the mod defines, by type, with icons and where it is defined](docs/images/prototypes.png) | ![The Resources tab: graphics and sounds by folder, with previews and the prototypes that use them](docs/images/resources.png) |
+| ![Właściwości pieca](docs/images/blocks.png) | ![Karty receptur](docs/images/prototypes.png) |
+
+| Edytor Lua | Grafika i ikony |
+| --- | --- |
+| ![Edytor Lua](docs/images/files.png) | ![Grafika i ikony](docs/images/resources.png) |
+
+| Tłumaczenie z angielskiego na rosyjski | Błędy ścieżek i modułów |
+| --- | --- |
+| ![Tłumaczenie z angielskiego na rosyjski](docs/images/localization.png) | ![Błędy ścieżek i modułów](docs/images/problems.png) |
+
+| Lista kontrolna wydania | Podgląd wersji i dziennika zmian |
+| --- | --- |
+| ![Lista kontrolna wydania](docs/images/overview.png) | ![Podgląd wersji i dziennika zmian](docs/images/prepare-release.png) |
+
+</details>
 
 ## Co potrafi
 

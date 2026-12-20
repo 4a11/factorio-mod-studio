@@ -6,22 +6,36 @@
 переведите его, соберите чистый релиз и запустите с изолированным набором модов — в собственном окне приложения, из командной
 строки или в браузере. Всё работает на вашем компьютере, рядом с привычным редактором кода.
 
-> **Ранняя версия ([0.5.0](CHANGELOG.md#050)).** Логика покрыта тестами; `smoke` проверен на Factorio 1.1, 2.0 и 2.1 под Linux (CI), `run` — с 2.1 под Windows.
-> macOS ещё не проверен. Отзывы и сообщения об ошибках очень приветствуются.
-> Приложение-окно работает под Windows и Linux (проверено на Fedora 45 с KDE Plasma); для macOS оно собрано, но ещё не проверено.
+> **Ранняя версия ([0.5.0](CHANGELOG.md#050)).** В CI команда `smoke` проходит проверку с Factorio 1.1, 2.0 и 2.1 на Linux. Команду `run` проверили с Factorio 2.1 на Windows.
+> Настольное приложение проверили на Windows и Linux (Fedora 45 с KDE Plasma). Сборку для macOS пока не тестировали. Будем рады отзывам и сообщениям об ошибках.
 > Неофициальный проект сообщества, не связан с Wube Software. «Factorio» — товарный знак Wube Software Ltd.
 >
 > Это перевод вводной части. Подробная документация — [на английском](README.md#documentation); при расхождениях верен английский README.
 
-![The Overview tab: release readiness, counts and the prototypes a mod changes](docs/images/overview.png)
+В **0.5** можно заранее посмотреть изменения версии и журнала, а затем проверить готовый ZIP в отдельном профиле Factorio. Перед отправкой на портал Studio повторно сверяет архив.
 
-| Files | Localization |
-| --- | --- |
-| ![The Files tab: the file tree with entry points and unused files](docs/images/files.png) | ![The Localization tab: progress per language and the side-by-side editor](docs/images/localization.png) |
+![Вкладка «Сборка» с результатом успешной проверки ZIP мода Copper Workshop в Factorio](docs/images/build.png)
 
-| Prototypes | Resources |
+<details>
+<summary>Как выглядит Copper Workshop в Studio 0.5</summary>
+
+| Свойства печи | Карточки рецептов |
 | --- | --- |
-| ![The Prototypes tab: everything the mod defines, by type, with icons and where it is defined](docs/images/prototypes.png) | ![The Resources tab: graphics and sounds by folder, with previews and the prototypes that use them](docs/images/resources.png) |
+| ![Свойства печи](docs/images/blocks.png) | ![Карточки рецептов](docs/images/prototypes.png) |
+
+| Редактор Lua | Графика и иконки |
+| --- | --- |
+| ![Редактор Lua](docs/images/files.png) | ![Графика и иконки](docs/images/resources.png) |
+
+| Перевод с английского на русский | Ошибки в пути и имени модуля |
+| --- | --- |
+| ![Перевод с английского на русский](docs/images/localization.png) | ![Ошибки в пути и имени модуля](docs/images/problems.png) |
+
+| Готовность к выпуску | Предпросмотр версии и журнала изменений |
+| --- | --- |
+| ![Готовность к выпуску](docs/images/overview.png) | ![Предпросмотр версии и журнала изменений](docs/images/prepare-release.png) |
+
+</details>
 
 ## Что умеет
 

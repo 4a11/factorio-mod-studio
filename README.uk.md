@@ -13,15 +13,30 @@
 >
 > Це переклад вступної частини. Докладна документація — [англійською](README.md#documentation); у разі розбіжностей правильним є англійський README.
 
-![The Overview tab: release readiness, counts and the prototypes a mod changes](docs/images/overview.png)
+У версії **0.5** можна переглянути зміни версії та журналу, а потім перевірити ZIP в окремому профілі Factorio. Перед надсиланням Studio повторно перевіряє архів.
 
-| Files | Localization |
-| --- | --- |
-| ![The Files tab: the file tree with entry points and unused files](docs/images/files.png) | ![The Localization tab: progress per language and the side-by-side editor](docs/images/localization.png) |
+![Успішна перевірка ZIP мода Copper Workshop у Factorio](docs/images/build.png)
 
-| Prototypes | Resources |
+<details>
+<summary>Переглянути Copper Workshop у Studio 0.5</summary>
+
+| Властивості печі | Картки рецептів |
 | --- | --- |
-| ![The Prototypes tab: everything the mod defines, by type, with icons and where it is defined](docs/images/prototypes.png) | ![The Resources tab: graphics and sounds by folder, with previews and the prototypes that use them](docs/images/resources.png) |
+| ![Властивості печі](docs/images/blocks.png) | ![Картки рецептів](docs/images/prototypes.png) |
+
+| Редактор Lua | Графіка та піктограми |
+| --- | --- |
+| ![Редактор Lua](docs/images/files.png) | ![Графіка та піктограми](docs/images/resources.png) |
+
+| Переклад з англійської на російську | Помилки шляхів і модулів |
+| --- | --- |
+| ![Переклад з англійської на російську](docs/images/localization.png) | ![Помилки шляхів і модулів](docs/images/problems.png) |
+
+| Готовність до випуску | Перегляд версії та журналу змін |
+| --- | --- |
+| ![Готовність до випуску](docs/images/overview.png) | ![Перегляд версії та журналу змін](docs/images/prepare-release.png) |
+
+</details>
 
 ## Що вміє
 

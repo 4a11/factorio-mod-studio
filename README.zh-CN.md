@@ -11,15 +11,30 @@
 >
 > 这是简介部分的翻译。完整文档为[英文版](README.md#documentation)；如有出入，以英文 README 为准。
 
-![The Overview tab: release readiness, counts and the prototypes a mod changes](docs/images/overview.png)
+在 **0.5** 中，你可以预览版本号和更新日志的改动，再用独立的 Factorio 配置测试打包好的 ZIP。上传前，Studio 会再次校验压缩包。
 
-| Files | Localization |
-| --- | --- |
-| ![The Files tab: the file tree with entry points and unused files](docs/images/files.png) | ![The Localization tab: progress per language and the side-by-side editor](docs/images/localization.png) |
+![Copper Workshop 的 ZIP 已通过 Factorio 冒烟测试](docs/images/build.png)
 
-| Prototypes | Resources |
+<details>
+<summary>查看 Studio 0.5 中的 Copper Workshop 示例</summary>
+
+| 熔炉属性 | 配方卡片 |
 | --- | --- |
-| ![The Prototypes tab: everything the mod defines, by type, with icons and where it is defined](docs/images/prototypes.png) | ![The Resources tab: graphics and sounds by folder, with previews and the prototypes that use them](docs/images/resources.png) |
+| ![熔炉属性](docs/images/blocks.png) | ![配方卡片](docs/images/prototypes.png) |
+
+| Lua 编辑器 | 图形和图标 |
+| --- | --- |
+| ![Lua 编辑器](docs/images/files.png) | ![图形和图标](docs/images/resources.png) |
+
+| 英俄对照翻译 | 路径和模块错误 |
+| --- | --- |
+| ![英俄对照翻译](docs/images/localization.png) | ![路径和模块错误](docs/images/problems.png) |
+
+| 发布检查清单 | 版本号和更新日志预览 |
+| --- | --- |
+| ![发布检查清单](docs/images/overview.png) | ![版本号和更新日志预览](docs/images/prepare-release.png) |
+
+</details>
 
 ## 功能
 
