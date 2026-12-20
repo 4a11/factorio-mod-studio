@@ -263,7 +263,7 @@ public class ScaffoldApiTests
         using var env = await Env.Create();
         foreach (var t in TemplateIds) Assert.Equal(HttpStatusCode.Created, (await Post(env.Http, new { name = "stage-" + t, template = t })).Status);
         AssertError(await Post(env.Http, new { name = "stage-empty" }), HttpStatusCode.Conflict);
-        AssertError(await Post(env.Http, new { name = "x", title = "a\nb" }), HttpStatusCode.BadRequest);
+        AssertError(await Post(env.Http, new { name = "test", title = "a\nb" }), HttpStatusCode.BadRequest);
         var entries = Entries(env.Workspace);
         Assert.Equal(4, entries.Count(e => e != ".fmstudio"));
         if (entries.Contains(".fmstudio")) Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(env.Workspace, ".fmstudio"), "*", SearchOption.AllDirectories));
@@ -344,11 +344,14 @@ public class ScaffoldApiTests
     }
 
     [Fact]
-    public async Task NameOver100Chars_Returns400_100IsAccepted()
+    public async Task Create_OnlyAcceptsPortalIdLengths()
     {
         using var env = await Env.Create();
-        AssertError(await Post(env.Http, new { name = new string('n', 101) }), HttpStatusCode.BadRequest);
-        Assert.Equal(HttpStatusCode.Created, (await Post(env.Http, new { name = new string('n', 100) })).Status);
+        foreach (var length in new[] { 3, 50, 100, 101 })
+            AssertError(await Post(env.Http, new { name = new string('n', length) }), HttpStatusCode.BadRequest);
+        Assert.Empty(Entries(env.Workspace));
+        foreach (var length in new[] { 4, 49 })
+            Assert.Equal(HttpStatusCode.Created, (await Post(env.Http, new { name = new string('n', length) })).Status);
     }
 
     [Fact]

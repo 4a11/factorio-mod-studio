@@ -100,6 +100,19 @@ public class ModValidatorTests
     }
 
     [Fact]
+    public void DuplicateChangelogVersion_PointsToSecondEntry()
+    {
+        using var mod = Fixtures.ValidMod();
+        var entry = new string('-', 99) + "\nVersion: 1.2.3\n  Changes:\n    - x\n";
+        mod.Write("changelog.txt", entry + entry);
+        var result = ModValidator.Validate(mod.Path);
+        Assert.Contains(result.Issues, i => i.Code == "FMS014" && i.Line == 6 && i.Severity == Severity.Warning);
+        Assert.False(result.HasErrors);
+        mod.Write("changelog.txt", entry + entry.Replace("1.2.3", "1.2.2"));
+        Assert.False(Has(ModValidator.Validate(mod.Path), "FMS014"));
+    }
+
+    [Fact]
     public void ChangelogVersionMismatch_IsAWarning()
     {
         using var mod = Fixtures.ValidMod();

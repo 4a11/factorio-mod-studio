@@ -6,7 +6,7 @@
 traduisez-le, empaquetez une version propre et testez-le avec un ensemble de mods isolé : dans sa propre fenêtre, en ligne de commande
 ou dans votre navigateur. Tout tourne sur votre machine, à côté de votre éditeur de code habituel.
 
-> **Version précoce ([0.4.0](https://github.com/4a11/factorio-mod-studio/releases/tag/v0.4.0)).** La logique est couverte par des tests ; `smoke` est vérifié avec Factorio 1.1, 2.0 et 2.1 sous Linux (CI), et `run` avec 2.1
+> **Version précoce ([0.5.0](CHANGELOG.md#050)).** La logique est couverte par des tests ; `smoke` est vérifié avec Factorio 1.1, 2.0 et 2.1 sous Linux (CI), et `run` avec 2.1
 > sous Windows. macOS n'a pas encore été essayé. Vos retours et rapports de bugs sont les bienvenus.
 > L'application de bureau fonctionne sous Windows et Linux (essayée sur Fedora 45 avec KDE Plasma) ; pour macOS, elle est compilée mais pas encore essayée.
 > Projet communautaire non officiel, sans lien avec Wube Software. « Factorio » est une marque de Wube Software Ltd.
@@ -66,19 +66,20 @@ Où en est le projet et ce qui vient ensuite. Les versions sont des objectifs, p
 
 
 **0.5 : processus de publication**
-- [ ] montée de version et entrée de changelog en une étape (`fmstudio bump patch|minor|major`)
-- [ ] envoi sur le portail de mods Factorio (facultatif, avec votre propre clé d'API)
-- [ ] un workflow GitHub Actions prêt à l'emploi (`fmstudio init --ci`) : vérifier, empaqueter et tester à chaque push
-- [ ] Compilation : choisir le profil, des mods supplémentaires et une sauvegarde ; un historique des lancements à comparer
+- [x] montée de version et entrée de changelog en une étape (`fmstudio bump patch|minor|major`)
+- [x] envoi sur le portail de mods Factorio (facultatif, avec votre propre clé d'API)
+- [x] un workflow GitHub Actions prêt à l'emploi (`fmstudio init --ci`) : vérifier, empaqueter et tester à chaque push
+- [x] Compilation : choisir le profil, des mods supplémentaires et une sauvegarde ; un historique des lancements à comparer
 
 **0.6 : graphismes**
 - [ ] un éditeur de sprites dans le studio : créer et modifier des icônes et des sprites, et monter des animations (images, feuille de sprites, aperçu en direct) sans quitter le studio
 
-**0.7 : Blender**
-- [ ] intégrer Blender à Factorio Mod Studio
+**0.7 : interfaces des mods**
+- [ ] Ajouter un onglet **Interfaces** avec un éditeur intégré basé sur [Factorio Menu Designer](https://github.com/echochamber/factorio-menu-designer). Ouvrir les maquettes `.fui.lua` depuis **Fichiers**.
+- [ ] Prévisualiser et valider les maquettes, modifier les propriétés et examiner le code Lua généré avant l’export. Tester le menu dans Factorio.
 
-**0.8 : mondes**
-- [ ] un éditeur de cartes : nouvelles planètes et surfaces, biomes (quelles tuiles, décorations, ressources et ennemis apparaissent et où, via autoplace et expressions de bruit) et paramètres de génération de carte, avec un aperçu du terrain généré
+**0.8 : Blender**
+- [ ] Ajouter un adaptateur Blender pour générer des icônes d’objets et des sprites animés de bâtiments à partir de modèles Blender, puis les importer dans un mod.
 
 **0.9 : Collections de mods et dépendances**
 - [ ] Enregistrer un profil avec les versions exactes des mods et le restaurer dans un espace de travail vierge.
@@ -90,8 +91,9 @@ Où en est le projet et ce qui vient ensuite. Les versions sont des objectifs, p
 - [ ] Documenter les combinaisons de systèmes et de versions de Factorio testées, le résultat du test de lancement sur macOS et les prototypes modifiables visuellement.
 
 **Plus tard**
+- un SDK public et un catalogue de modules complémentaires
+- un éditeur de cartes : nouvelles planètes et surfaces, biomes (quelles tuiles, décorations, ressources et ennemis apparaissent et où, via autoplace et expressions de bruit) et paramètres de génération de carte, avec un aperçu du terrain généré
 - Ajuster l’équilibrage avec un mod correctif distinct dont le code Lua est consultable.
-- lancer depuis le studio les tests écrits pour [FactorioTest](https://mods.factorio.com/mod/factorio-test)
 - une extension d'éditeur (VS Code) sur la même API
 
 ## Pourquoi

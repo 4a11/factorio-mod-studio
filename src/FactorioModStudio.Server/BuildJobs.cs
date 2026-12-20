@@ -8,12 +8,14 @@ using FactorioModStudio.Core;
 namespace FactorioModStudio.Server;
 
 /// <summary>Try: Run on a fresh test map with the mod's items in the inventory (<see cref="QuickTry"/>).</summary>
-internal enum JobKind { Validate, Pack, Smoke, Run, Dump, Try }
+internal enum JobKind { Validate, Pack, Smoke, Run, Dump, Try, Upload, Publish }
 
 internal enum JobState { Queued, Running, Succeeded, Failed, Cancelled }
+internal enum CancelOutcome { Cancelled, AlreadyFinished, AlreadyRequested, TimedOut }
 
 /// <summary>Validated options of a job request. The browser can only choose these; never an executable or arguments.</summary>
-internal sealed record JobRequest(JobKind Kind, int Ticks = 600, int Seed = 1, int TimeoutMinutes = 5, bool Force = false, string? Installation = null);
+internal sealed record JobRequest(JobKind Kind, int Ticks = 600, int Seed = 1, int TimeoutMinutes = 5, bool Force = false,
+    string? Installation = null, LaunchSelection? Launch = null, string? PackId = null, HistoryEntry? Packed = null);
 
 internal sealed record JobLine(int N, string Text);
 
@@ -65,12 +67,14 @@ internal sealed class BuildJob
     public string? Error { get; set; }
     public object? Result { get; set; }
     public JobFactorio? Factorio { get; set; }
+    internal HistoryCapture Capture { get; } = new();
     public CancellationTokenSource Cancellation { get; } = new();
+    public bool CancelRequested { get; set; }
     public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public bool IsTerminal => State is JobState.Succeeded or JobState.Failed or JobState.Cancelled;
 
-    /// <summary>True while the worker still runs (a cancelled job stays active until its process tree is gone).</summary>
+    /// <summary>True until the worker has released the profile, including while stopping the game.</summary>
     public bool IsActive => !Done.Task.IsCompleted;
 
     /// <summary>Call with the manager lock held.</summary>
@@ -109,17 +113,33 @@ internal sealed class BuildJobs : IDisposable
     private readonly List<BuildJob> _jobs = new(); // oldest first
     private (DateTime At, IReadOnlyList<FactorioInstallation> List)? _candidates;
     private bool _disposed;
+    private string? _uploading;
 
-    public BuildJobs(ProjectContext project, ModCatalog catalog, ICancellableProcessRunner? runner = null)
+    internal bool BeginUpload(string modId)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _uploading != null || _jobs.Any(j => j.ModId == modId && j.IsActive)) return false;
+            _uploading = modId;
+            return true;
+        }
+    }
+
+    internal void EndUpload() { lock (_gate) _uploading = null; }
+
+    internal BuildHistory History { get; }
+    public BuildJobs(ProjectContext project, ModCatalog catalog, ICancellableProcessRunner? runner = null, string? historyRoot = null)
     {
         _project = project;
         _catalog = catalog;
         _runner = runner ?? new ProcessRunner();
+        History = new BuildHistory(historyRoot ?? FactorioInstallations.DataDirectory(), project.Root);
         Settings = new FactorioSettings(project.StateDirectory);
     }
 
     /// <summary>The installations registered in the UI (<c>.fmstudio/settings.json</c>).</summary>
     public FactorioSettings Settings { get; }
+    internal string? SessionExecutable { get; init; }
 
     public void InvalidateEnvironment()
     {
@@ -139,7 +159,7 @@ internal sealed class BuildJobs : IDisposable
             lock (_gate)
                 if (_candidates is { } cached && DateTime.UtcNow - cached.At < EnvironmentCacheLifetime) return cached.List;
 
-        var list = FactorioInstallations.Candidates(_project, Settings.Read());
+        var list = FactorioInstallations.Candidates(_project, Settings.Read(), SessionExecutable);
         lock (_gate) _candidates = (DateTime.UtcNow, list);
         return list;
     }
@@ -229,6 +249,8 @@ internal sealed class BuildJobs : IDisposable
             fields["truncated"] = job.Truncated;
             fields["error"] = job.Error;
             fields["result"] = job.Result;
+            if (job.Capture.PackId is { } packId && job.Capture.Archive is { } archive)
+                fields["archive"] = new { packId, archive.Name, archive.Sha256 };
             fields["factorio"] = job.Factorio is { Installation: { } i } f
                 ? new { id = i.Id, path = i.Path, version = i.Version, mode = f.Mode, reason = f.Reason }
                 : null;
@@ -245,6 +267,17 @@ internal sealed class BuildJobs : IDisposable
 
     // ------------------------------------------------------------ starting / cancelling
 
+    // Keep a build from starting between the two file replacements.
+    internal bool TryCommitRelease(string modId, Action commit)
+    {
+        lock (_gate)
+        {
+            if (_uploading == modId || _jobs.Any(j => j.IsActive && j.ModId == modId)) return false;
+            commit();
+            return true;
+        }
+    }
+
     /// <returns>The new job, or the active job that blocks it.</returns>
     public (BuildJob? Started, BuildJob? Busy) TryStart(CatalogEntry entry, JobRequest request)
     {
@@ -252,6 +285,7 @@ internal sealed class BuildJobs : IDisposable
         lock (_gate)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(BuildJobs));
+            if (_uploading == entry.Id) return (null, null);
 
             var sameMod = _jobs.FirstOrDefault(j => j.IsActive && j.ModId == entry.Id);
             if (sameMod is not null) return (null, sameMod);
@@ -263,11 +297,21 @@ internal sealed class BuildJobs : IDisposable
             }
 
             job = new BuildJob(Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant(), entry.Id, request.Kind);
+            job.Capture.Version = entry.Version;
+            if (request.Packed is { } packed)
+            {
+                job.Capture.Archive = packed.Archive;
+                job.Capture.PackId = packed.Id;
+                job.Capture.Version = packed.ModVersion;
+            }
+            if (request.Kind is JobKind.Run or JobKind.Smoke or JobKind.Try or JobKind.Dump)
+                job.Capture.Profile = request.Launch?.Profile ?? "default";
+            if (request.Kind == JobKind.Smoke) job.Capture.Ticks = request.Ticks;
             _jobs.Add(job);
             Evict();
         }
 
-        if (request.Kind is JobKind.Smoke or JobKind.Run or JobKind.Try or JobKind.Dump)
+        if (request.Packed is null && request.Kind is (JobKind.Smoke or JobKind.Run or JobKind.Try or JobKind.Dump))
         {
             // Decided now (not in the worker) so that the first snapshot already says which Factorio is used.
             try
@@ -297,19 +341,23 @@ internal sealed class BuildJobs : IDisposable
         }
     }
 
-    /// <summary>Cancels an unfinished job and waits (briefly) until its processes are gone. Returns false when it was already finished.</summary>
-    public async Task<bool> CancelAsync(BuildJob job)
+    /// <summary>Only the worker can confirm cancellation. Keep the profile busy while it stops.</summary>
+    public async Task<CancelOutcome> CancelAsync(BuildJob job)
     {
         lock (_gate)
         {
-            if (job.IsTerminal) return false;
-            job.State = JobState.Cancelled;
-            job.FinishedAt = DateTime.UtcNow;
+            if (job.IsTerminal) return CancelOutcome.AlreadyFinished;
+            if (job.CancelRequested) return CancelOutcome.AlreadyRequested;
+            job.CancelRequested = true;
         }
 
-        try { job.Cancellation.Cancel(); } catch (ObjectDisposedException) { }
-        await Task.WhenAny(job.Done.Task, Task.Delay(TimeSpan.FromSeconds(10)));
-        return true;
+        // Killing a process tree runs in the cancellation callback. Include that work in the wait limit.
+        Task signal;
+        try { signal = job.Cancellation.CancelAsync(); }
+        catch (ObjectDisposedException) { return CancelOutcome.AlreadyFinished; }
+        try { await Task.WhenAll(signal, job.Done.Task).WaitAsync(TimeSpan.FromSeconds(10)); }
+        catch (TimeoutException) { return CancelOutcome.TimedOut; }
+        return job.State == JobState.Cancelled ? CancelOutcome.Cancelled : CancelOutcome.AlreadyFinished;
     }
 
     public void Dispose()
@@ -338,15 +386,16 @@ internal sealed class BuildJobs : IDisposable
 
     private void Complete(BuildJob job, JobState state, string? error, object? result)
     {
+        var finished = DateTime.UtcNow;
+        // Keep disk I/O outside the jobs lock.
+        History.Append(job.ModId, job.Capture.Finish(job, state, error, result, finished));
         lock (_gate)
         {
-            if (job.State != JobState.Cancelled) // a cancel request wins; its state was already published
-            {
-                job.State = state;
-                job.FinishedAt = DateTime.UtcNow;
-                job.Error = error;
-            }
+            job.State = state;
+            job.FinishedAt = finished;
+            job.Error = error;
             job.Result = result;
+            job.Done.TrySetResult();
         }
     }
 
@@ -354,13 +403,19 @@ internal sealed class BuildJobs : IDisposable
     {
         try
         {
+            token.ThrowIfCancellationRequested();
+            if (entry.Editable && request.Packed is null)
+            {
+                try { job.Capture.Version = ModInfo.Load(Path.Combine(entry.Path, "info.json")).Version ?? entry.Version; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+                { job.Capture.Version = ""; }
+            }
             switch (request.Kind)
             {
                 case JobKind.Validate: ExecuteValidate(job, entry); break;
                 case JobKind.Pack: ExecutePack(job, entry, request); break;
                 case JobKind.Smoke: ExecuteSmoke(job, entry, request, token); break;
-                case JobKind.Run: ExecuteRun(job, entry, token); break;
-                case JobKind.Try: ExecuteRun(job, entry, token, quickTry: true); break;
+                case JobKind.Run: case JobKind.Try: ExecuteRun(job, entry, request, token); break;
                 case JobKind.Dump: ExecuteDump(job, entry, request, token); break;
             }
         }
@@ -380,22 +435,15 @@ internal sealed class BuildJobs : IDisposable
         }
         finally
         {
-            lock (_gate)
-            {
-                if (!job.IsTerminal) // defensive: never leave a finished worker in a running state
-                {
-                    job.State = JobState.Failed;
-                    job.FinishedAt = DateTime.UtcNow;
-                    job.Error ??= "The job ended unexpectedly.";
-                }
-            }
-            job.Done.TrySetResult();
+            if (!job.Done.Task.IsCompleted)
+                Complete(job, JobState.Failed, "The job ended unexpectedly.", null);
             try { job.Cancellation.Dispose(); } catch (Exception) { /* cancel callbacks may still run */ }
         }
     }
 
     private void LogValidation(BuildJob job, ValidationResult validation)
     {
+        job.Capture.Validation = validation.Issues;
         foreach (var issue in validation.Issues.OrderByDescending(i => i.Severity))
         {
             var location = issue.File is null ? "" : issue.Line is null ? $"{issue.File}: " : $"{issue.File}:{issue.Line}: ";
@@ -422,7 +470,7 @@ internal sealed class BuildJobs : IDisposable
 
     private void ExecutePack(BuildJob job, CatalogEntry entry, JobRequest request)
     {
-        var pack = ModPackager.Pack(_catalog.Materialize(entry), DistDirectory, request.Force);
+        var pack = ModPackager.PackTracked(_catalog.Materialize(entry), DistDirectory, request.Force, out var identity);
         LogValidation(job, pack.Validation);
 
         string? archive = pack.ArchivePath is null ? null : Path.GetFileName(pack.ArchivePath);
@@ -432,6 +480,13 @@ internal sealed class BuildJobs : IDisposable
 
         if (pack.Success)
         {
+            lock (_gate)
+            {
+                job.Capture.Archive = identity;
+                job.Capture.PackId = job.Id;
+                job.Capture.Version = pack.Validation.Info?.Version ?? job.Capture.Version;
+            }
+            Log(job, $"SHA-256: {identity!.Sha256}");
             Log(job, $"Packed {pack.FileCount} file(s) into {archive} ({pack.ArchiveBytes / 1024.0:F1} KiB).");
             Complete(job, JobState.Succeeded, null, result);
         }
@@ -489,16 +544,84 @@ internal sealed class BuildJobs : IDisposable
             Log(job, $"warning: the mod targets Factorio {wanted} but the chosen installation is {install.Version ?? "of unknown version"}.");
     }
 
-    private void LogPrepared(BuildJob job, PreparedProfile prepared)
+    private LaunchPlan LaunchFor(CatalogEntry entry, string? path, string? version, LaunchSelection selection, ModInfo? packed = null) =>
+        new(_project, packed ?? ModInfo.Load(Path.Combine(entry.Path, "info.json")), _catalog.WorkspaceDirectory is { } workspace
+            ? _catalog.ModFolders.Append(workspace) : _catalog.ModFolders, path, version, selection.IncludeGameSaves);
+
+    internal object PreviewLaunch(CatalogEntry entry, JobRequest request)
     {
+        var input = request.Launch!;
+        var game = GetEnvironment(entry, request.Installation).Factorio;
+        var plan = LaunchFor(entry, game.Path, game.Version, input);
+        var original = _project.GetProfile(input.Profile);
+        var enabled = new List<string>();
+        var automatic = new List<string>();
+        string? issue = null;
+        try
+        {
+            var profile = plan.Select(input, false);
+            var result = plan.Resolve(profile);
+            enabled.Add("base");
+            enabled.Add(entry.Name + " " + entry.Version);
+            enabled.AddRange(result.Bundled);
+            enabled.AddRange(result.Mods.Select(m => $"{m.Name} {m.Version}"));
+            var explicitNames = profile.Mods.Select(spec => Dependency.TryParse(spec, out var dep) ? dep.Name : spec);
+            automatic.AddRange(result.Bundled.Concat(result.Mods.Select(m => m.Name)).Except(explicitNames));
+        }
+        catch (Exception ex) when (ex is FmsException or IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            issue = ex.Message;
+        }
+        return new { profiles = plan.Profiles, saves = plan.Saves, configuredId = plan.ConfiguredId(original),
+            extras = plan.Extras, inherited = original.Mods,
+            configuredSave = Path.GetFileName(original.Save), enabled, automatic, issue };
+    }
+
+    private (ProjectContext Context, PreparedProfile Prepared, ProfileConfig Config) PrepareLaunch(
+        BuildJob job, CatalogEntry entry, JobRequest request, ModInfo? packed = null)
+    {
+        var (context, name, defaults) = ContextFor(entry, job.Factorio!.ModVersion);
+        // Existing API clients without a selection keep their configured CLI arguments and locations.
+        if (request.Launch is not { } input)
+        {
+            if (request.Kind != JobKind.Try) job.Capture.Save = Path.GetFileName(defaults.Save);
+            return (context, ProfileBuilder.Prepare(context, name), defaults);
+        }
+        var game = RequireFactorio(job);
+        var plan = LaunchFor(entry, game.Path, game.Version, input, packed);
+        var selected = plan.Select(input, request.Kind == JobKind.Try);
+        job.Capture.Save = Path.GetFileName(selected.Save);
+        var key = SHA256.HashData(Encoding.UTF8.GetBytes(entry.Id + ":" + input.Profile));
+        name += "-" + Convert.ToHexString(key)[..16];
+        if (packed is not null) name += "-zip";
+        context.Config.Profiles[name] = selected;
+        Log(job, $"Launch profile: {input.Profile}. Save: {Path.GetFileName(selected.Save) ?? "—"}");
+        return (context, plan.Prepare(context, name, selected, request.Packed?.Archive), selected);
+    }
+
+    private void LogPrepared(BuildJob job, PreparedProfile prepared, CatalogEntry entry)
+    {
+        try { job.Capture.RecordMods(prepared, entry.Name, job.Factorio?.Installation?.Version); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        { Log(job, "Could not capture mod versions for history."); }
         Log(job, $"Profile \"{prepared.Name}\": {string.Join(", ", prepared.EnabledMods)}");
         foreach (var warning in prepared.Warnings) Log(job, $"warning: {warning}");
     }
 
     private void ExecuteSmoke(BuildJob job, CatalogEntry entry, JobRequest request, CancellationToken token)
     {
-        var validation = ModValidator.Validate(_catalog.Materialize(entry));
-        if (validation.HasErrors)
+        var archive = request.Packed?.Archive;
+        ModInfo? packed = null;
+        if (archive is not null)
+        {
+            Log(job, $"ZIP: {archive.Name}   SHA-256: {archive.Sha256}");
+            packed = archive.ReadInfo(DistDirectory);
+            var pick = Pick(GetCandidates(refresh: true), packed.FactorioVersion, request.Installation,
+                baseRequirement: FactorioInstallations.BaseRequirement(packed.ParsedDependencies));
+            lock (_gate) job.Factorio = new JobFactorio(pick.Chosen, pick.Mode, pick.Reason, packed.FactorioVersion);
+            request = request with { Launch = request.Launch ?? new LaunchSelection("default", [], "profile") };
+        }
+        else if (ModValidator.Validate(_catalog.Materialize(entry)) is { HasErrors: true } validation)
         {
             LogValidation(job, validation);
             Log(job, "Smoke test not started: fix the validation errors first.");
@@ -517,13 +640,15 @@ internal sealed class BuildJobs : IDisposable
 
         token.ThrowIfCancellationRequested();
         LogUsing(job);
-        var (context, profileName, profileConfig) = ContextFor(entry, job.Factorio!.ModVersion);
-        var prepared = ProfileBuilder.Prepare(context, profileName);
-        LogPrepared(job, prepared);
+        var (context, prepared, profileConfig) = PrepareLaunch(job, entry, request, packed);
+        LogPrepared(job, prepared, entry);
+        if (string.IsNullOrEmpty(job.Capture.Save)) job.Capture.Seed = request.Seed;
 
         var options = new SmokeOptions(request.Ticks, request.Seed, TimeSpan.FromMinutes(request.TimeoutMinutes));
         Log(job, $"Running Factorio headless for {options.Ticks} ticks...");
-        var smoke = SmokeTest.Run(factorio, context, prepared, profileConfig, options, _runner, line => Log(job, line), token);
+        var smoke = archive is null
+            ? SmokeTest.Run(factorio, context, prepared, profileConfig, options, _runner, line => Log(job, line), token)
+            : SmokeTest.RunPacked(factorio, context, prepared, profileConfig, options, _runner, archive, packed!.Name!, line => Log(job, line), token);
 
         var result = new SmokeJobResult(smoke.Passed, smoke.FailureReason, smoke.Report.ErrorCount, smoke.Report.WarningCount, smoke.Report.Diagnostics);
         if (smoke.Cancelled)
@@ -594,7 +719,7 @@ internal sealed class BuildJobs : IDisposable
         LogUsing(job);
         var (context, profileName, _) = ContextFor(entry, job.Factorio!.ModVersion, workspaceAsSource: true);
         var prepared = ProfileBuilder.Prepare(context, profileName);
-        LogPrepared(job, prepared);
+        LogPrepared(job, prepared, entry);
 
         var work = Path.Combine(prepared.Directory, "dump");
         var modList = Path.Combine(prepared.ModsDirectory, "mod-list.json");
@@ -704,7 +829,7 @@ internal sealed class BuildJobs : IDisposable
         try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    private void ExecuteRun(BuildJob job, CatalogEntry entry, CancellationToken token, bool quickTry = false)
+    private void ExecuteRun(BuildJob job, CatalogEntry entry, JobRequest request, CancellationToken token)
     {
         string factorio;
         try { factorio = RequireFactorio(job).Path; }
@@ -716,11 +841,17 @@ internal sealed class BuildJobs : IDisposable
         }
 
         LogUsing(job);
-        var (context, profileName, profileConfig) = ContextFor(entry, job.Factorio!.ModVersion);
-        var prepared = ProfileBuilder.Prepare(context, profileName);
-        LogPrepared(job, prepared);
+        var quickTry = request.Kind == JobKind.Try;
+        var (context, prepared, profileConfig) = PrepareLaunch(job, entry, request);
+        LogPrepared(job, prepared, entry);
 
         var args = new List<string> { "--mod-directory", prepared.ModsDirectory };
+        if (request.Launch is not null)
+        {
+            var config = IsolatedFactorioConfig.Write(factorio, Path.Combine(prepared.Directory, "play-data"), "studio play")
+                ?? throw new FmsException("Cannot isolate game data.");
+            args.AddRange(["--config", config]);
+        }
         if (quickTry)
         {
             // A fresh test map instead of the profile's save; the profile's own arguments still apply.
@@ -745,8 +876,7 @@ internal sealed class BuildJobs : IDisposable
         token.ThrowIfCancellationRequested();
         Log(job, $"Starting {factorio}");
         var started = DateTime.UtcNow;
-        var output = new List<string>();
-        var process = _runner.Run(factorio, args, TimeSpan.FromDays(365), line => { lock (output) output.Add(line); Log(job, line); }, token);
+        var process = _runner.Run(factorio, args, TimeSpan.FromDays(365), line => Log(job, line), token);
 
         if (process.Cancelled)
         {
@@ -756,11 +886,9 @@ internal sealed class BuildJobs : IDisposable
         }
 
         // The game's log holds what happened while playing (script errors included); its console output is the fallback.
-        var logPath = FactorioLog.CurrentLogPath(factorio);
+        var logPath = FactorioLog.RunLogPath(factorio, args, process.Lines);
         var logLines = FactorioLog.ReadIfWrittenSince(logPath, started);
-        List<string> captured;
-        lock (output) captured = new List<string>(output);
-        var report = LogParser.Parse(logLines ?? captured);
+        var report = LogParser.Parse(logLines ?? process.Lines);
         var result = new RunJobResult(process.ExitCode, report.ErrorCount, report.WarningCount, report.Diagnostics, logLines is null ? null : logPath);
         Log(job, $"Factorio exited with code {process.ExitCode}.");
         Log(job, logLines is null

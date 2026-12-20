@@ -484,9 +484,9 @@ internal static class LocaleChecker
             if (Has(section, p.Name) || alsoAccept.Any(a => Has(a, p.Name))) continue;
 
             var expected = $"\"{section}.{p.Name}\"" + (alsoAccept.Length > 0 ? $" (or \"{alsoAccept[0]}.{p.Name}\")" : "");
-            result.Add(Severity.Warning, "FMS042",
+            result.Add(new ValidationIssue(Severity.Warning, "FMS042",
                 $"Prototype \"{p.Name}\" ({type}) has no localised name in the \"{def.Name}\" locale; expected {expected}.",
-                site.File, p.Line);
+                site.File, p.Line) { NameTarget = (type, p.Name) });
         }
     }
 

@@ -16,7 +16,7 @@ const folderNode = (name, path) => ({ kind: 'folder', name, path, children: [] }
 
 /**
  * Builds the folder tree from overview file entries (`{ path, size, category, role, unused }`, '/'-separated paths).
- * `folders` adds folders that hold no files yet (created in this session). Returns the root folder node
+ * `folders` adds folders that hold no files yet. Returns the root folder node
  * `{ kind: 'folder', name: '', path: '', children }`; file nodes are `{ kind: 'file', name, path, file }` where `file` is the entry.
  * Children are sorted with {@link sort}.
  */
@@ -62,16 +62,17 @@ export const sortNodes = sort;
 /** `filterTree(tree, { name, unusedOnly })` or `filterTree(tree, name, unusedOnly)`. */
 function readFilter(filter, unusedOnly) {
   if (typeof filter === 'string') return { name: filter, unusedOnly: !!unusedOnly };
-  return { name: filter?.name ?? '', unusedOnly: !!(filter?.unusedOnly ?? unusedOnly), expanded: filter?.expanded };
+  return { category: filter?.category, name: filter?.name ?? '', unusedOnly: !!(filter?.unusedOnly ?? unusedOnly), expanded: filter?.expanded };
 }
 
-const isActive = (f) => f.name.trim() !== '' || f.unusedOnly;
+const isActive = (f) => f.name.trim() !== '' || f.unusedOnly || !!f.category;
 
 /** Does a file entry pass the filter? The name filter is a case-insensitive substring of the file name. */
 export function fileMatches(file, filter, unusedOnly) {
   const f = readFilter(filter, unusedOnly);
   const query = f.name.trim().toLowerCase();
   const name = file.path.slice(file.path.lastIndexOf('/') + 1).toLowerCase();
+  if (f.category && f.category !== file.category) return false;
   if (query && !name.includes(query)) return false;
   if (f.unusedOnly && file.unused !== true) return false;
   return true;
@@ -144,6 +145,21 @@ export function validateName(name) {
   if (/[. ]$/.test(name) || /^\s/.test(name)) return 'files.name.trailing';
   if (name.length > MAX_NAME) return 'files.name.long';
   return null;
+}
+
+/** Collect existing paths, including implicit parents when the server only lists files. */
+export function occupiedPaths(files, folders = []) {
+  const paths = new Set(folders);
+  for (const file of files) {
+    paths.add(file.path);
+    for (let dir = parentOf(file.path); dir && !paths.has(dir); dir = parentOf(dir)) paths.add(dir);
+  }
+  return paths;
+}
+
+/** Make a nested result reachable even if its parent was collapsed while searching. */
+export function expandParents(expanded, path) {
+  for (let dir = parentOf(path); dir; dir = parentOf(dir)) expanded.add(dir);
 }
 
 /** "a/b/c.lua" -> "a/b"; "c.lua" -> "". */

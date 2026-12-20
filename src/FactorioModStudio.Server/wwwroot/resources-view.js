@@ -1,186 +1,226 @@
-// "Resources" tab of the mod page: a browser for the mod's graphics and sounds. One kind at a time (segmented switch with
-// counts), a name filter, "unused only" (the same static check as the Files tab), preview sizes, and one collapsible section per
-// folder with its own row limit. Image tiles show the pixel size once loaded and which prototypes use the file as their icon;
-// every file can be opened, and its Lua path (__mod__/path) copied. Sounds share one player, so only one plays at a time.
-// Locale files are not listed here: the Localization tab covers them. Mod content is only ever set as text.
-
-import { t } from '/i18n.js';
+// The Resources tab uses the overview's file list, static usage flags and icon references.
+import { t, formatNumber } from '/i18n.js';
 import { parentOf, nameOf } from '/files-logic.js';
+import { focusResources } from '/overview-logic.js';
+import { createPlayback, iconUsers, orderedUsers, matchResources, soundLength } from '/resources-logic.js';
 
-const MAX_TILES = 120; // per folder section until "Show all"
+const MAX_TILES = 120;
 const SIZES = ['s', 'm', 'l'];
+const playback = createPlayback(url => new Audio(url));
 
-// One player for the whole tab: starting a sound stops the previous one, and it survives the redraws of live updates.
-const player = typeof Audio === 'undefined' ? null : new Audio();
-let playing = null; // url of the sound loaded in the player
-const playerListeners = new Set();
-if (player) for (const event of ['play', 'pause', 'ended']) player.addEventListener(event, () => { for (const fn of playerListeners) fn(); });
-
-/** Stops the sound, e.g. when the page switches to another mod. */
 export function stopResourceSound() {
-  if (!player) return;
-  player.pause();
-  playing = null;
+  playback.stop();
+  playback.listen(() => {});
 }
 
-/**
- * Renders the tab. `state` keeps resKind ('graphics' | 'sound'), resFilter, resUnusedOnly, resSize ('s' | 'm' | 'l'),
- * resExpanded (a Set of opened folders; folders start collapsed) and resAllRows (folders shown without the limit) across redraws.
- * @param {{ el: Function, state: object, openFile: Function, fileUrl: Function, formatSize: (n: number) => string }} host
- */
-export function renderResources(o, { el, state, openFile, fileUrl, formatSize, editable = true }) {
-  state.resKind ||= 'graphics';
-  state.resSize ||= 'm';
-  state.resExpanded ||= new Set();
-  state.resAllRows ||= new Set();
-  playerListeners.clear();
-
-  const byKind = { graphics: o.files.filter((f) => f.category === 'graphics'), sound: o.files.filter((f) => f.category === 'sound') };
+export function renderResources(o, host) {
+  const { el, state, openFile, fileUrl, formatSize, editable } = host;
+  const byKind = { graphics: [], sound: [] };
+  for (const f of o.files) if (f.category === 'graphics' || f.category === 'sound') byKind[f.category].push(f);
+  state.resKind ||= !byKind.graphics.length && byKind.sound.length ? 'sound' : 'graphics';
+  const graphics = state.resKind === 'graphics';
   const list = byKind[state.resKind];
-  // As on the Files tab: no unused filter or badges on a read-only mod.
-  const unusedTotal = editable ? list.filter((f) => f.unused === true).length : 0;
+  const unusedTotal = editable ? list.filter(f => f.unused === true).length : 0;
   if (!unusedTotal) state.resUnusedOnly = false;
-  const luaPath = (path) => (o.info?.name ? `__${o.info.name}__/${path}` : path);
+  const users = iconUsers(o.prototypes);
+  const rows = new Map();
+  const status = el('span', { class: 'res-status small', role: 'status' });
+  let timer;
 
-  // Prototypes whose icon is this file ("used as the icon of ...").
-  const iconOf = new Map();
-  for (const p of o.prototypes) if (p.icon) { if (!iconOf.has(p.icon)) iconOf.set(p.icon, []); iconOf.get(p.icon).push(p); }
-
-  // ------------------------------------------------------------ toolbar
+  function switchKind(kind) {
+    if (kind === state.resKind) return;
+    stopResourceSound();
+    focusResources(state, kind);
+    const next = renderResources(o, host);
+    root.replaceWith(next);
+    next.querySelector('[data-kind][aria-pressed=true]')?.focus({ preventScroll: true });
+  }
 
   const kindSwitch = el('div', { class: 'files-switch', role: 'group', 'aria-label': t('resources.kindAria'), 'data-testid': 'res-kind' },
     [['graphics', 'resources.kindGraphics', 'fi-image'], ['sound', 'resources.kindSounds', 'fi-sound']].map(([kind, key, icon]) =>
-      el('button', { type: 'button', class: 'files-btn', 'data-kind': kind, 'aria-pressed': state.resKind === kind ? 'true' : 'false',
-        onclick: () => { if (state.resKind !== kind) { state.resKind = kind; state.resFilter = ''; rerender(); } } },
+      el('button', { type: 'button', class: 'files-btn', 'data-kind': kind, 'aria-pressed': String(state.resKind === kind),
+        onclick: () => switchKind(kind) },
       el('span', { class: `fi-icon ${icon}`, 'aria-hidden': 'true' }), el('span', { text: t(key) }),
       el('span', { class: 'files-count', text: String(byKind[kind].length) }))));
 
-  const search = el('input', { type: 'search', class: 'proto-filter', placeholder: t('files.filter'), 'aria-label': t('files.filter'), value: state.resFilter || '',
-    oninput: (e) => { state.resFilter = e.target.value; refresh(); } });
-  const unusedBtn = unusedTotal > 0 && el('button', { type: 'button', class: 'files-toggle', 'data-testid': 'res-unused-only', title: t('files.badge.unusedTitle'),
-    onclick: () => { state.resUnusedOnly = !state.resUnusedOnly; refresh(); } },
-  el('span', { text: t('files.unusedOnly') }), el('span', { class: 'files-count', text: String(unusedTotal) }));
-  const sizeSwitch = state.resKind === 'graphics' && el('div', { class: 'files-switch res-size', role: 'group', 'aria-label': t('resources.sizeAria') },
-    SIZES.map((size) => el('button', { type: 'button', 'data-size': size, 'aria-label': t(`resources.size.${size}`), title: t(`resources.size.${size}`),
-      onclick: () => { state.resSize = size; refresh(); } }, el('span', { class: `res-size-glyph ${size}`, 'aria-hidden': 'true' }))));
-  const count = el('span', { class: 'muted small files-summary', 'data-testid': 'res-count' });
+  const label = t(graphics ? 'resources.search' : 'resources.searchSound');
+  const search = el('input', { type: 'search', class: 'proto-filter', placeholder: label, 'aria-label': label,
+    value: state.resFilter, oninput: e => { state.resFilter = e.target.value; refresh(); } });
+  const unusedBtn = unusedTotal > 0 && el('button', { type: 'button', class: 'files-toggle', 'data-testid': 'res-unused-only',
+    title: t('files.badge.unusedTitle'), onclick: () => { state.resUnusedOnly = !state.resUnusedOnly; refresh(); } },
+    el('span', { text: t('files.unusedOnly') }), el('span', { class: 'files-count', text: String(unusedTotal) }));
+  const sizeSwitch = graphics && el('div', { class: 'files-switch res-size', role: 'group', 'aria-label': t('resources.sizeAria') },
+    SIZES.map(size => el('button', { type: 'button', 'data-size': size, 'aria-label': t(`resources.size.${size}`),
+      title: t(`resources.size.${size}`), onclick: () => {
+        state.resSize = size;
+        for (const grid of content.querySelectorAll('.res-grid')) grid.className = 'res-grid size-' + size;
+        updateSizes();
+      } }, el('span', { class: 'res-size-glyph ' + size, 'aria-hidden': 'true' }))));
+  function updateSizes() {
+    if (sizeSwitch) for (const btn of sizeSwitch.children) btn.setAttribute('aria-pressed', String(btn.dataset.size === state.resSize));
+  }
+  const foldersBtn = el('button', { type: 'button', class: 'files-toggle', onclick: () => {
+    state.resFolders = !state.resFolders;
+    refresh();
+  } }, el('span', { class: 'fi-icon fi-folder', 'aria-hidden': 'true' }), t('resources.folders'));
+  const clear = el('button', { type: 'button', class: 'linklike small', text: t('files.clear'), onclick: () => {
+    focusResources(state, state.resKind);
+    search.value = '';
+    refresh();
+    search.focus();
+  } });
+  const count = el('span', { class: 'muted small files-summary', 'data-testid': 'res-count', 'aria-live': 'polite' });
   const content = el('div', { class: 'res-content' });
-
   const root = el('div', { class: 'res-panel' },
-    el('div', { class: 'files-viewbar proto-bar' }, kindSwitch, search, unusedBtn, sizeSwitch, count), content);
+    el('div', { class: 'files-viewbar proto-bar' }, kindSwitch, search, unusedBtn, sizeSwitch),
+    el('div', { class: 'res-options' }, foldersBtn, clear, status, count), content);
+  updateSizes();
 
-  function rerender() { root.replaceWith(renderResources(o, { el, state, openFile, fileUrl, formatSize })); }
+  function copyButton(path) {
+    const value = o.info?.name ? `__${o.info.name}__/${path}` : path;
+    const hint = t('resources.copyPath', { path: value });
+    return el('button', { type: 'button', class: 'res-copy', 'data-testid': 'res-copy', title: hint, 'aria-label': hint,
+      text: '⧉', onclick: async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          status.textContent = t('resources.copied');
+        } catch { status.textContent = t('problems.copyFailed'); }
+        clearTimeout(timer);
+        timer = setTimeout(() => { status.textContent = ''; }, 2600);
+      } });
+  }
 
-  // ------------------------------------------------------------ items
+  const unusedBadge = f => editable && f.unused === true && el('span', { class: 'badge files-unused',
+    title: t('files.badge.unusedTitle'), text: t('files.badge.unused') });
+  const folderName = path => parentOf(path) ? parentOf(path) + '/' : '/';
+  const location = f => !state.resFolders && el('span', { class: 'res-location muted small', title: f.path, text: folderName(f.path) });
+  const openLabel = f => t('readiness.action.open', { file: f.path });
 
-  const copyButton = (path) => {
-    const button = el('button', { type: 'button', class: 'res-copy', 'data-testid': 'res-copy', title: t('resources.copyPath', { path: luaPath(path) }),
-      'aria-label': t('resources.copyPath', { path: luaPath(path) }), text: '⧉' });
-    button.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      try { await navigator.clipboard.writeText(luaPath(path)); button.textContent = '✓'; button.classList.add('done'); }
-      catch { button.textContent = '✕'; }
-      setTimeout(() => { button.textContent = '⧉'; button.classList.remove('done'); }, 1200);
-    });
-    return button;
-  };
-
-  const unusedBadge = (f) => editable && f.unused === true && el('span', { class: 'badge files-unused', title: t('files.badge.unusedTitle'), text: t('files.badge.unused') });
-
-  const tile = (f) => {
-    const dims = el('span', { class: 'res-dims muted' });
-    const img = el('img', { loading: 'lazy', alt: '', src: fileUrl(f.path) });
-    img.addEventListener('load', () => { dims.textContent = `${img.naturalWidth}×${img.naturalHeight}`; });
-    const users = iconOf.get(f.path) || [];
-    return el('div', { class: 'res-tile', 'data-testid': 'res-tile', 'data-path': f.path },
-      el('button', { type: 'button', class: 'res-preview', title: t('readiness.action.open', { file: f.path }), onclick: () => openFile(f.path) }, img),
-      el('span', { class: 'res-name mono', title: f.path, text: nameOf(f.path) }),
-      el('span', { class: 'res-meta small' }, dims, el('span', { class: 'muted', text: formatSize(f.size) }), unusedBadge(f)),
-      users.length > 0 && el('span', { class: 'res-users' }, users.slice(0, 3).map((p) => el('button', {
-        type: 'button', class: 'chip res-user mono', title: t('resources.iconOf', { name: `${p.type}/${p.name}` }), onclick: () => openFile(p.file, p.line), text: p.name })),
-      users.length > 3 && el('span', { class: 'muted small', text: `+${users.length - 3}` })),
-      copyButton(f.path));
-  };
-
-  const soundRow = (f) => {
-    const url = fileUrl(f.path);
-    const duration = el('span', { class: 'muted small res-duration' });
-    const play = el('button', { type: 'button', class: 'res-play', 'data-testid': 'res-play' });
-    const sync = () => {
-      const on = playing === url && player && !player.paused;
-      play.textContent = on ? '❚❚' : '▶';
-      play.setAttribute('aria-label', t(on ? 'resources.pause' : 'resources.play', { name: nameOf(f.path) }));
-      play.classList.toggle('on', !!on);
+  function links(path) {
+    if (!users.has(path)) return null;
+    const refs = orderedUsers(users.get(path), state.resFilter);
+    const link = p => {
+      const title = t('resources.iconOf', { name: p.type + '/' + p.name }) + ' · ' + p.file + ':' + p.line;
+      return el('button', { type: 'button', class: 'chip res-user mono', title, 'aria-label': title,
+        onclick: () => openFile(p.file, p.line), text: p.name });
     };
-    play.addEventListener('click', () => {
-      if (!player) return;
-      if (playing === url && !player.paused) { player.pause(); return; }
-      if (playing !== url) { player.src = url; playing = url; }
-      player.play().catch(() => {});
+    return el('div', { class: 'res-users' }, refs.slice(0, 2).map(link),
+      refs.length > 2 && el('details', { class: 'res-more' },
+        el('summary', { class: 'small', text: '+' + (refs.length - 2), 'aria-label': t('resources.more', { n: refs.length - 2 }) }),
+        refs.slice(2).map(link)));
+  }
+
+  function tile(f) {
+    const dims = el('span', { class: 'res-dims' });
+    const img = el('img', { loading: 'lazy', alt: '', src: fileUrl(f.path) });
+    img.addEventListener('load', () => { dims.textContent = img.naturalWidth + '×' + img.naturalHeight; });
+    img.addEventListener('error', () => {
+      img.replaceWith(el('span', { class: 'res-error small', text: t('resources.noPreview') }));
     });
-    // The length comes from the file's metadata, read without downloading the whole sound.
-    const probe = el('audio', { preload: 'metadata', src: url, hidden: true });
+    const preview = el('button', { type: 'button', class: 'res-preview', title: openLabel(f), 'aria-label': openLabel(f),
+      onclick: () => openFile(f.path) }, img);
+    return el('div', { class: 'res-tile', 'data-testid': 'res-tile', 'data-path': f.path },
+      preview,
+      el('div', { class: 'res-heading' }, el('span', { class: 'res-name mono', title: f.path, text: nameOf(f.path) }), copyButton(f.path)),
+      location(f), el('div', { class: 'res-meta small' }, dims, el('span', { class: 'muted', text: formatSize(f.size) })),
+      unusedBadge(f), links(f.path));
+  }
+
+  function soundRow(f) {
+    const url = fileUrl(f.path);
+    const name = nameOf(f.path);
+    const duration = el('span', { class: 'muted small res-duration' });
+    const error = el('span', { class: 'res-error small', role: 'status' });
+    const play = el('button', { type: 'button', class: 'res-play', 'data-testid': 'res-play', onclick: () => playback.toggle(url) });
+    let unreadable = false;
+    const sync = () => {
+      const active = playback.active() === url;
+      play.textContent = active ? '❚❚' : '▶';
+      play.setAttribute('aria-label', t(active ? 'resources.pause' : 'resources.play', { name }));
+      play.classList.toggle('on', active);
+      error.textContent = unreadable || playback.failed() === url ? t('resources.soundError') : '';
+    };
+    const probe = el('audio', { preload: 'metadata', hidden: true });
     probe.addEventListener('loadedmetadata', () => {
-      const s = Math.round(probe.duration);
-      if (Number.isFinite(s)) duration.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      const length = soundLength(probe.duration);
+      duration.textContent = typeof length === 'number' ? t('recipes.seconds', { value: formatNumber(length) }) : length ?? '—';
     });
-    playerListeners.add(sync);
+    probe.addEventListener('error', () => { unreadable = true; play.disabled = true; sync(); });
+    probe.src = url;
+    rows.set(url, sync);
     sync();
     return el('div', { class: 'res-sound', 'data-testid': 'res-sound', 'data-path': f.path },
-      play,
-      el('span', { class: 'fi-icon fi-sound', 'aria-hidden': 'true' }),
-      el('button', { type: 'button', class: 'res-sound-name mono', title: t('readiness.action.open', { file: f.path }), onclick: () => openFile(f.path), text: nameOf(f.path) }),
+      play, el('div', { class: 'res-track' },
+        el('button', { type: 'button', class: 'res-sound-name mono', title: openLabel(f), text: name, onclick: () => {
+          playback.stop();
+          openFile(f.path);
+        } }), location(f), error),
       unusedBadge(f), duration, el('span', { class: 'muted small files-size', text: formatSize(f.size) }), copyButton(f.path), probe);
-  };
+  }
 
-  // ------------------------------------------------------------ content
+  function collection(files, key) {
+    const grid = el('div', { class: graphics ? 'res-grid size-' + state.resSize : 'res-sounds' });
+    const all = state.resAllRows.has(key);
+    const build = graphics ? tile : soundRow;
+    for (const file of all ? files : files.slice(0, MAX_TILES)) grid.append(build(file));
+    if (files.length <= MAX_TILES || all) return grid;
+    const more = el('div', { class: 'proto-more-rows' },
+      el('span', { class: 'muted small', text: t('prototypes.showing', { shown: MAX_TILES, total: files.length }) }),
+      el('button', { type: 'button', class: 'linklike small', text: t('prototypes.showAll'), onclick: () => {
+        state.resAllRows.add(key);
+        for (const f of files.slice(MAX_TILES)) grid.append(build(f));
+        more.remove();
+        grid.children[MAX_TILES].querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+      } }));
+    return el('div', {}, grid, more);
+  }
 
+  function folderSection(folder, files, filtered) {
+    const key = state.resKind + ':' + folder;
+    const section = el('details', { class: 'proto-family res-folder', 'data-folder': folder,
+      open: filtered || state.resExpanded.has(key) },
+      el('summary', {}, el('span', { class: 'fi-icon fi-folder', 'aria-hidden': 'true' }),
+        el('span', { class: 'mono', text: folder ? folder + '/' : '/' }),
+        el('span', { class: 'ov-count', text: String(files.length) })));
+    const mount = () => { if (section.childElementCount === 1) section.append(collection(files, key)); };
+    if (section.open) mount();
+    section.addEventListener('toggle', () => {
+      if (!section.isConnected) return;
+      if (section.open) mount();
+      else if (!graphics && files.some(f => fileUrl(f.path) === playback.loaded())) playback.stop();
+      if (filtered) return;
+      if (section.open) state.resExpanded.add(key);
+      else state.resExpanded.delete(key);
+    });
+    return section;
+  }
+
+  // Never leave playback running without a visible pause button.
+  playback.listen(() => { for (const sync of rows.values()) sync(); });
   function refresh() {
-    const filter = (state.resFilter || '').trim().toLowerCase();
-    const shown = list.filter((f) => (!filter || nameOf(f.path).toLowerCase().includes(filter)) && (!state.resUnusedOnly || f.unused === true));
-    if (unusedBtn) unusedBtn.setAttribute('aria-pressed', state.resUnusedOnly ? 'true' : 'false');
-    if (sizeSwitch) for (const button of sizeSwitch.children) button.setAttribute('aria-pressed', button.dataset.size === state.resSize ? 'true' : 'false');
-    count.textContent = shown.length === list.length ? t('count.file', { n: list.length }) : `${t('count.file', { n: shown.length })} / ${list.length}`;
-
-    if (!list.length) {
-      content.replaceChildren(el('p', { class: 'muted ov-empty', text: t(state.resKind === 'graphics' ? 'resources.noImages' : 'resources.noSounds') }));
-      return;
-    }
+    rows.clear();
+    const filtered = !!state.resFilter.trim() || state.resUnusedOnly;
+    const shown = matchResources(list, users, state.resFilter, state.resUnusedOnly);
+    if (unusedBtn) unusedBtn.setAttribute('aria-pressed', String(state.resUnusedOnly));
+    foldersBtn.setAttribute('aria-pressed', String(state.resFolders));
+    clear.hidden = !filtered;
+    count.textContent = t('count.file', { n: shown.length }) + (shown.length === list.length ? '' : ' / ' + list.length);
     if (!shown.length) {
-      content.replaceChildren(el('p', { class: 'muted ov-empty', text: t('files.noMatch') }));
-      return;
+      const key = list.length ? 'files.noMatch' : graphics ? 'resources.noImages' : 'resources.noSounds';
+      content.replaceChildren(el('p', { class: 'muted ov-empty', text: t(key) }));
+    } else if (!state.resFolders) {
+      content.replaceChildren(collection(shown, state.resKind));
+    } else {
+      const folders = new Map();
+      for (const f of shown) {
+        const folder = parentOf(f.path);
+        if (!folders.has(folder)) folders.set(folder, []);
+        folders.get(folder).push(f);
+      }
+      content.replaceChildren(...[...folders].sort(([a], [b]) => a.localeCompare(b))
+        .map(([folder, files]) => folderSection(folder, files, filtered)));
     }
-
-    const folders = new Map();
-    for (const f of shown) { const folder = parentOf(f.path); if (!folders.has(folder)) folders.set(folder, []); folders.get(folder).push(f); }
-    const ordered = [...folders].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-    // Folders start collapsed; a filter opens every section that has matches, and a single folder is always open.
-    const forced = !!filter || state.resUnusedOnly || ordered.length === 1;
-    const key = (folder) => `${state.resKind}:${folder}`;
-
-    content.replaceChildren(...ordered.map(([folder, files]) => {
-      files.sort((a, b) => (a.path < b.path ? -1 : 1));
-      const all = state.resAllRows.has(key(folder));
-      const visible = all ? files : files.slice(0, MAX_TILES);
-      const items = state.resKind === 'graphics'
-        ? el('div', { class: `res-grid size-${state.resSize}` }, visible.map(tile))
-        : el('div', { class: 'res-sounds' }, visible.map(soundRow));
-      const section = el('details', { class: 'proto-family res-folder', 'data-folder': folder, open: state.resExpanded.has(key(folder)) || forced },
-        el('summary', {},
-          el('span', { class: 'fi-icon fi-folder', 'aria-hidden': 'true' }),
-          el('span', { class: 'mono', text: folder ? `${folder}/` : '/' }),
-          el('span', { class: 'ov-count', text: String(files.length) })),
-        items,
-        files.length > MAX_TILES && !all && el('div', { class: 'proto-more-rows' },
-          el('span', { class: 'muted small', text: t('prototypes.showing', { shown: MAX_TILES, total: files.length }) }),
-          el('button', { type: 'button', class: 'linklike small', onclick: () => { state.resAllRows.add(key(folder)); refresh(); }, text: t('prototypes.showAll') })));
-      section.addEventListener('toggle', () => {
-        // Opening forced by a filter is not the user's choice and must not be remembered.
-        if (!section.open) state.resExpanded.delete(key(folder));
-        else if (!forced) state.resExpanded.add(key(folder));
-      });
-      return section;
-    }));
+    if (playback.loaded() && !rows.has(playback.loaded())) playback.stop();
   }
 
   refresh();

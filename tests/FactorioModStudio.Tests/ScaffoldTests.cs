@@ -362,24 +362,23 @@ public class ScaffoldTests
     }
 
     [Theory]
-    [InlineData("a")]
-    [InlineData("A")]
-    [InlineData("7")]
-    [InlineData("_")]
-    [InlineData("-")]
-    [InlineData("--")]
+    [InlineData("abcd")]
+    [InlineData("ABCD")]
+    [InlineData("7777")]
+    [InlineData("____")]
+    [InlineData("----")]
     [InlineData("my-mod")]
     [InlineData("My_Mod2")]
     [InlineData("under_score-and-dash_9")]
     [InlineData("CONSOLE")]
     [InlineData("AUXILIARY")]
-    [InlineData("com")]
-    [InlineData("LPT")]
+    [InlineData("com0")]
+    [InlineData("LPT0")]
     [InlineData("nullable")]
-    [InlineData("a-")]
+    [InlineData("abc-")]
     [InlineData("-a-b--c-")]
     [InlineData("X_____Y")]
-    [InlineData("123")]
+    [InlineData("1234")]
     public void ValidNames_WorkForEveryTemplate(string name)
     {
         foreach (var template in TemplateIds)
@@ -390,22 +389,21 @@ public class ScaffoldTests
     }
 
     [Fact]
-    public void LongestName_100Chars_Works_AndTitleStaysWithinLimits()
+    public void LongestName_49Chars_Works_AndTitleCanStillHave100Chars()
     {
         foreach (var template in TemplateIds)
         {
             using var parent = new TempDir();
-            var name = new string('a', 100);
+            var name = new string('a', 49);
             var r = Make(parent.Path, name, template);
             Assert.True(Directory.Exists(r.Folder));
             Assert.True(ModValidator.Validate(r.Folder).Issues.Count == 0);
-            // A 100-character hyphenated name humanizes to a title that must still fit the 100 character limit.
-            var hyphenated = string.Join("-", Enumerable.Repeat("ab", 33)) + "-x"; // 100 chars
-            Assert.Equal(100, hyphenated.Length);
+            var hyphenated = string.Join("-", Enumerable.Repeat("ab", 16)) + "-x";
+            Assert.Equal(49, hyphenated.Length);
             using var parent2 = new TempDir();
-            var r2 = Make(parent2.Path, hyphenated, template);
+            var r2 = Make(parent2.Path, hyphenated, template, title: new string('я', 100));
             using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(r2.Folder, "info.json")));
-            Assert.True(doc.RootElement.GetProperty("title").GetString()!.Length <= 100);
+            Assert.Equal(100, doc.RootElement.GetProperty("title").GetString()!.Length);
             Assert.True(ModValidator.Validate(r2.Folder).Issues.Count == 0);
         }
     }
@@ -473,9 +471,11 @@ public class ScaffoldTests
     }
 
     [Fact]
-    public void NameOf101Chars_IsRejected()
+    public void NamesOutsidePortalLimits_AreRejected()
     {
         using var parent = new TempDir();
+        Assert.Equal(ScaffoldError.InvalidName, ErrorOf(() => Make(parent.Path, "abc")));
+        Assert.Equal(ScaffoldError.InvalidName, ErrorOf(() => Make(parent.Path, new string('a', 50))));
         Assert.Equal(ScaffoldError.InvalidName, ErrorOf(() => Make(parent.Path, new string('a', 101))));
         Assert.Equal(ScaffoldError.InvalidName, ErrorOf(() => Make(parent.Path, new string('a', 5000))));
         Assert.Empty(Entries(parent.Path));
@@ -659,7 +659,7 @@ public class ScaffoldTests
     public void ControlCharactersInFields_AreInvalidField(string field, string value)
     {
         using var parent = new TempDir();
-        var kind = ErrorOf(() => Make(parent.Path, "ctl", "entity",
+        var kind = ErrorOf(() => Make(parent.Path, "ctrl", "entity",
             title: field == "title" ? value : null, author: field == "author" ? value : null, description: field == "description" ? value : null));
         Assert.Equal(ScaffoldError.InvalidField, kind);
         Assert.Empty(Entries(parent.Path));
@@ -962,7 +962,7 @@ public class ScaffoldTests
         using var root = new TempDir();
         var file = root.Write("im-a-file", "data");
         Exception? thrown = null;
-        try { Make(file, "x"); } catch (Exception e) { thrown = e; }
+        try { Make(file, "test"); } catch (Exception e) { thrown = e; }
         Assert.NotNull(thrown);
         Assert.Equal("data", File.ReadAllText(file));
         Assert.Equal(new[] { "im-a-file" }, Entries(root.Path));
@@ -1044,8 +1044,14 @@ public class ScaffoldTests
         string[] controls = { "\n", "\r", "\t", "\0", "\u0001", "\u007f", "\u001f" };
         var reserved = new Regex("^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$", RegexOptions.IgnoreCase);
 
-        string RandomName()
+        string RandomName(int sample)
         {
+            // Mix in legal characters around both portal boundaries to exercise length independently.
+            if (sample % 3 == 0)
+            {
+                var length = new[] { 3, 4, 5, 48, 49, 50 }[sample / 3 % 6];
+                return new string(Enumerable.Range(0, length).Select(_ => nameAlphabet[rng.Next(nameAlphabet.Length)]).ToArray());
+            }
             var len = rng.Next(1, 14);
             var sb = new StringBuilder();
             for (var i = 0; i < len; i++)
@@ -1088,14 +1094,14 @@ public class ScaffoldTests
 
         var ok = 0;
         var rejected = 0;
-        for (var i = 0; i < 160; i++)
+        for (var i = 0; i < 240; i++)
         {
-            var name = RandomName();
+            var name = RandomName(i);
             var template = TemplateIds[rng.Next(4)];
             var title = RandomField(100);
             var author = RandomField(100);
             var description = RandomField(500);
-            var nameValid = name.Length is >= 1 and <= 100 && name.All(c => c < 128 && (char.IsLetterOrDigit(c) || c is '_' or '-')) && !reserved.IsMatch(name);
+            var nameValid = name.Length is >= 4 and <= 49 && name.All(c => c < 128 && (char.IsLetterOrDigit(c) || c is '_' or '-')) && !reserved.IsMatch(name);
             // Leading/trailing control chars may be trimmed away before the control-character check; skip such ambiguous inputs.
             bool Ambiguous(string? v) => v is not null && v.Any(Ctl) && !v.Trim().Any(Ctl);
             if (Ambiguous(title) || Ambiguous(author) || Ambiguous(description)) continue;
@@ -1282,6 +1288,21 @@ public class ScaffoldTests
     }
 
     [Theory]
+    [InlineData(3, false)]
+    [InlineData(4, true)]
+    [InlineData(49, true)]
+    [InlineData(50, false)]
+    public void Cli_New_ChecksPortalIdLength(int length, bool valid)
+    {
+        using var dir = new TempDir();
+        var name = new string('m', length);
+        var (code, _, error) = Run("new", name, "--out", dir.Path);
+        Assert.Equal(valid ? Program.ExitOk : Program.ExitUsageError, code);
+        Assert.Equal(valid, Directory.Exists(dir.Combine(name)));
+        if (!valid) Assert.Contains("4-49", error);
+    }
+
+    [Theory]
     [InlineData("bad.name")]
     [InlineData("bad name")]
     [InlineData("bad/name")]
@@ -1303,24 +1324,24 @@ public class ScaffoldTests
     public void Cli_New_UnknownTemplate_InvalidField_AndExists_AreUsageErrors()
     {
         using var dir = new TempDir();
-        var (c1, _, e1) = Run("new", "mm", "--template", "nope", "--out", dir.Path);
+        var (c1, _, e1) = Run("new", "demo", "--template", "nope", "--out", dir.Path);
         Assert.Equal(Program.ExitUsageError, c1);
         Assert.Contains("nope", e1);
 
-        var (c2, _, e2) = Run("new", "mm", "--title", new string('x', 101), "--out", dir.Path);
+        var (c2, _, e2) = Run("new", "demo", "--title", new string('x', 101), "--out", dir.Path);
         Assert.Equal(Program.ExitUsageError, c2);
         Assert.False(string.IsNullOrWhiteSpace(e2));
-        var (c3, _, e3) = Run("new", "mm", "--description", "two\nlines", "--out", dir.Path);
+        var (c3, _, e3) = Run("new", "demo", "--description", "two\nlines", "--out", dir.Path);
         Assert.Equal(Program.ExitUsageError, c3);
         Assert.False(string.IsNullOrWhiteSpace(e3));
         Assert.Empty(Entries(dir.Path).Where(e => e != ".fmstudio"));
 
-        Assert.Equal(Program.ExitOk, Run("new", "mm", "--out", dir.Path).Code);
-        var before = DiskFiles(dir.Combine("mm"));
-        var (c4, _, e4) = Run("new", "mm", "--out", dir.Path);
+        Assert.Equal(Program.ExitOk, Run("new", "demo", "--out", dir.Path).Code);
+        var before = DiskFiles(dir.Combine("demo"));
+        var (c4, _, e4) = Run("new", "demo", "--out", dir.Path);
         Assert.Equal(Program.ExitUsageError, c4);
         Assert.Contains("exist", e4.ToLowerInvariant());
-        Assert.Equal(before, DiskFiles(dir.Combine("mm")));
+        Assert.Equal(before, DiskFiles(dir.Combine("demo")));
     }
 
     [Fact]
@@ -1332,8 +1353,8 @@ public class ScaffoldTests
         {
             new[] { "new", "--json", "--out", dir.Path },
             new[] { "new", "bad.name", "--json", "--out", dir.Path },
-            new[] { "new", "x", "--template", "nope", "--json", "--out", dir.Path },
-            new[] { "new", "x", "--author", new string('a', 101), "--json", "--out", dir.Path },
+            new[] { "new", "demo", "--template", "nope", "--json", "--out", dir.Path },
+            new[] { "new", "demo", "--author", new string('a', 101), "--json", "--out", dir.Path },
             new[] { "new", "dupe", "--json", "--out", dir.Path },
         })
         {

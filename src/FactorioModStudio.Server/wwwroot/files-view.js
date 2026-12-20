@@ -11,7 +11,7 @@
 import { t } from '/i18n.js';
 import { EDITABLE_EXT } from '/editor-tabs.js';
 import {
-  buildTree, flatten, fileMatches, countFiles, validateName, parentOf, nameOf, joinPath, movedPath, isInside, copyName,
+  buildTree, flatten, fileMatches, countFiles, occupiedPaths, expandParents, validateName, parentOf, nameOf, joinPath, movedPath, isInside, copyName,
 } from '/files-logic.js';
 
 const CATEGORIES = ['script', 'locale', 'graphics', 'sound', 'data', 'text', 'other'];
@@ -35,9 +35,10 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
     overview: null,
     view: 'tree', // 'tree' | 'category'
     name: '',
+    category: '',
     unusedOnly: false,
     expanded: new Map(), // modId -> Set of open folder paths
-    folders: new Map(), // modId -> Set of folders created in this session (empty folders are not in the overview)
+    sections: new Map(), // user choices in the grouped view
     selected: null, // path of the selected row ('' = mod root)
     busy: false,
   };
@@ -46,10 +47,10 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
   const base = () => `/api/mods/${enc(getModId())}`;
   const perMod = (map) => { const id = getModId(); if (!map.has(id)) map.set(id, new Set()); return map.get(id); };
   const expanded = () => perMod(s.expanded);
-  const extraFolders = () => perMod(s.folders);
   const files = () => s.overview?.files ?? [];
-  const filePaths = () => new Set(files().map((f) => f.path));
-  const filtering = () => s.name.trim() !== '' || s.unusedOnly;
+  const folders = () => s.overview?.folders ?? [];
+  const filePaths = () => occupiedPaths(files(), folders());
+  const filtering = () => s.name.trim() !== '' || s.unusedOnly || !!s.category;
 
   // ------------------------------------------------------------ persistent structure
 
@@ -72,6 +73,15 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
 
   const filter = el('input', { type: 'search', class: 'files-filter', 'data-testid': 'files-filter', autocomplete: 'off', spellcheck: 'false' });
   filter.addEventListener('input', () => { s.name = filter.value; renderBody(); });
+  const scriptsBtn = el('button', { type: 'button', class: 'files-toggle', 'aria-pressed': 'true',
+    onclick: () => { s.category = ''; renderBody(); filter.focus(); } });
+  const clearBtn = el('button', { type: 'button', class: 'linklike small', 'data-testid': 'files-clear',
+    onclick: () => { clearFilters(); renderBody(); filter.focus(); } });
+  function clearFilters() {
+    s.name = filter.value = '';
+    s.category = '';
+    s.unusedOnly = false;
+  }
   const unusedLabel = el('span');
   const unusedCount = el('span', { class: 'files-count' });
   const unusedBtn = el('button', { type: 'button', class: 'files-toggle', 'data-testid': 'files-unused-only', 'aria-pressed': 'false',
@@ -81,18 +91,18 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
   const viewSwitch = el('div', { class: 'files-switch', role: 'group' }, viewTree, viewCategory);
   const expandBtn = el('button', { type: 'button', 'data-testid': 'files-expand-all', onclick: () => toggleAll() });
   const summary = el('span', { class: 'muted small files-summary', 'data-testid': 'files-summary' });
-  const viewBar = el('div', { class: 'files-viewbar' }, filter, unusedBtn, viewSwitch, expandBtn, summary);
+  const viewBar = el('div', { class: 'files-viewbar' }, filter, scriptsBtn, unusedBtn, clearBtn, viewSwitch, expandBtn, summary);
   const toolbar = el('div', { class: 'files-toolbar' }, actions, readOnly, viewBar);
   const body = el('div', { class: 'files-body' });
   // Below the tree of an editable mod: drop target / picker for the mod root, and a one-line tip about the hidden actions.
   const dropzone = el('button', { type: 'button', class: 'files-dropzone', 'data-testid': 'files-dropzone', onclick: () => pickUpload('') });
   const tip = el('p', { class: 'muted small files-tip' });
   const uploadInput = el('input', { type: 'file', multiple: true, hidden: true, 'data-testid': 'files-upload-input' });
-  let uploadTarget = '';
+  let uploadTarget = '', uploadMod = null;
   uploadInput.addEventListener('change', () => {
     const picked = Array.from(uploadInput.files || []);
     uploadInput.value = '';
-    if (picked.length) upload(uploadTarget, picked);
+    if (picked.length && uploadMod === getModId()) upload(uploadTarget, picked);
   });
   root.append(toolbar, body, uploadInput);
 
@@ -118,6 +128,8 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
     targetReset.textContent = t('files.targetReset');
     filter.setAttribute('placeholder', t('files.filter'));
     filter.setAttribute('aria-label', t('files.filter'));
+    clearBtn.textContent = t('files.clear');
+    scriptsBtn.textContent = t('overview.scripts') + ' ×';
     unusedLabel.textContent = t('files.unusedOnly');
     unusedBtn.title = t('files.badge.unusedTitle');
     viewSwitch.setAttribute('aria-label', t('files.viewLabel'));
@@ -134,6 +146,8 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
     // Unused files matter only where they can be removed; for the game's own mods the engine uses many files Lua never names.
     if (!isEditable()) s.unusedOnly = false;
     const unused = isEditable() ? files().filter((f) => f.unused === true).length : 0;
+    scriptsBtn.hidden = !s.category;
+    clearBtn.hidden = !filtering();
     unusedBtn.setAttribute('aria-pressed', s.unusedOnly ? 'true' : 'false');
     unusedBtn.hidden = unused === 0 && !s.unusedOnly;
     unusedCount.textContent = String(unused);
@@ -152,6 +166,7 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
 
   function renderTarget() {
     const folder = targetFolder();
+    targetText.classList.toggle('nested', !!folder);
     targetText.textContent = t('files.target', { folder: folder ? `${folder}/` : t('files.targetRoot') });
     targetReset.hidden = !folder;
   }
@@ -189,7 +204,7 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
     if (issues?.warning) out.push(el('span', { class: 'badge warning', 'data-testid': 'files-badge-warnings', title: t('files.badge.warnings'), text: String(issues.warning) }));
     if (ctx.dirty.has(node.path)) out.push(el('span', { class: 'files-dirty', 'data-testid': 'files-badge-unsaved', title: t('files.badge.unsaved'), 'aria-label': t('files.badge.unsaved'), text: '●' }));
     if (f.unused === true && ctx.editable) out.push(el('span', { class: 'badge files-unused', 'data-testid': 'files-badge-unused', title: t('files.badge.unusedTitle'), text: t('files.badge.unused') }));
-    if (f.role) out.push(el('span', { class: 'chip files-role', 'data-testid': 'files-badge-role', title: f.role, text: t('files.badge.role') }));
+    if (f.role) out.push(el('span', { class: 'chip files-role', 'data-testid': 'files-badge-role', title: t(`overview.role.${f.path.toLowerCase().startsWith('migrations/') ? 'migration' : f.path.toLowerCase().slice(0, -4)}`), text: t('files.badge.role') }));
     out.push(el('span', { class: 'muted small files-size', text: formatSize(f.size) }));
     return out;
   }
@@ -212,7 +227,8 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
       role: 'treeitem', 'data-testid': 'files-row', 'data-path': node.path, 'data-kind': node.kind,
       'aria-level': String(depth + 1), 'aria-selected': selected ? 'true' : 'false', 'aria-expanded': folder ? (open ? 'true' : 'false') : null,
       'aria-current': node.path === ctx.active ? 'true' : null,
-      tabindex: selected ? '0' : '-1', draggable: ctx.editable ? 'true' : null, title: node.path,
+      'aria-keyshortcuts': ctx.editable ? 'F2 Delete Shift+F10' : 'Shift+F10',
+      tabindex: selected ? '0' : '-1', draggable: ctx.editable && s.view === 'tree' ? 'true' : null, title: node.path,
     },
     el('span', { class: 'files-twisty', 'aria-hidden': 'true', text: folder ? (open ? '▾' : '▸') : '' }),
     el('span', { class: `files-icon ${iconClass(node)}`, 'aria-hidden': 'true' }),
@@ -243,23 +259,31 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
       for (const f of files()) if (fileMatches(f, s)) { (groups[f.category] ||= []).push(f); shown++; }
       const sections = CATEGORIES.filter((c) => groups[c]).map((category) => {
         const list = groups[category];
-        return el('details', { open: category === 'script' || filtering() },
+        const group = el('details', { open: filtering() || (s.sections.get(category) ?? (category === 'script')) },
           el('summary', {}, t(`category.${category === 'other' ? 'misc' : category}`), el('span', { class: 'muted', text: ` (${list.length})` })),
           el('div', { class: 'files-tree', role: 'tree', 'aria-label': t(`category.${category === 'other' ? 'misc' : category}`) },
-            list.slice(0, MAX_ROWS).map((f) => rowEl({ kind: 'file', name: nameOf(f.path), path: f.path, file: f }, 0, { ...ctx, editable: false }, f.path))),
+            list.slice(0, MAX_ROWS).map((f) => rowEl({ kind: 'file', name: nameOf(f.path), path: f.path, file: f }, 0, ctx, f.path))),
           list.length > MAX_ROWS && el('div', { class: 'muted small', text: t('files.moreNotShown', { n: list.length - MAX_ROWS }) }));
+        group.addEventListener('toggle', () => {
+          if (!group.isConnected || filtering()) return;
+          s.sections.set(category, group.open);
+          renderTarget();
+        });
+        if (!group.querySelector('.files-row[tabindex="0"]')) group.querySelector('.files-row').tabIndex = 0;
+        return group;
       });
       body.replaceChildren(...(sections.length ? sections : [empty()]), ...footer);
       wireTree();
       renderStatus(shown, []);
+      if (hadFocus) requestAnimationFrame(() => focusRow(s.selected));
       return;
     }
 
-    const tree = buildTree(files(), [...extraFolders()]);
-    const rows = flatten(tree, { name: s.name, unusedOnly: s.unusedOnly, expanded: expanded() });
+    const tree = buildTree(files(), folders());
+    const rows = flatten(tree, { category: s.category, name: s.name, unusedOnly: s.unusedOnly, expanded: expanded() });
     const treeEl = el('div', { class: 'files-tree', role: 'tree', 'data-testid': 'files-tree', 'aria-label': t('files.treeLabel') },
       rows.slice(0, MAX_ROWS).map(({ node, depth }) => rowEl(node, depth, ctx)));
-    if (!rows.some((r) => r.node.path === s.selected) && rows.length) {
+    if (!treeEl.querySelector('.files-row[tabindex="0"]') && rows.length) {
       const first = treeEl.querySelector('.files-row');
       if (first) first.tabIndex = 0; // keep the tree reachable with Tab
     }
@@ -277,7 +301,7 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
   }
 
   const rowOf = (target) => target?.closest?.('.files-row') ?? null;
-  const visibleRows = () => Array.from(body.querySelectorAll('.files-row'));
+  const visibleRows = () => Array.from(body.querySelectorAll(s.view === 'category' ? 'details[open] .files-row' : '.files-row'));
   const nodeOfRow = (row) => (row ? { path: row.dataset.path, kind: row.dataset.kind } : { path: '', kind: 'folder' });
 
   function focusRow(path) {
@@ -290,13 +314,15 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
 
   function select(path, redraw = true) {
     s.selected = path;
-    const rows = visibleRows();
-    for (const row of rows) {
-      const on = row.dataset.path === path;
-      row.setAttribute('aria-selected', on ? 'true' : 'false');
-      row.tabIndex = on ? 0 : -1;
+    for (const tree of body.querySelectorAll('.files-tree')) {
+      for (const row of tree.querySelectorAll('.files-row')) {
+        const on = row.dataset.path === path;
+        row.setAttribute('aria-selected', on ? 'true' : 'false');
+        row.tabIndex = on ? 0 : -1;
+      }
+      const first = tree.querySelector('.files-row');
+      if (first && !tree.querySelector('[tabindex="0"]')) first.tabIndex = 0;
     }
-    if (rows.length && !rows.some((row) => row.tabIndex === 0)) rows[0].tabIndex = 0; // keep the tree reachable with Tab
     if (redraw) renderBody(); else renderTarget();
   }
 
@@ -349,6 +375,7 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
     body.addEventListener('keydown', (e) => {
       const row = rowOf(e.target);
       if (!row) return;
+      if (e.target.closest('.files-more')) return;
       const rows = visibleRows();
       const index = rows.indexOf(row);
       const node = nodeOfRow(row);
@@ -365,7 +392,7 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
       else if (e.key === 'End') { e.preventDefault(); move(rows.length - 1); }
       else if (e.key === 'ArrowRight' && node.kind === 'folder') {
         e.preventDefault();
-        if (!open && !filtering()) { toggle(node.path, true); requestAnimationFrame(() => focusRow(node.path)); } else move(index + 1);
+        if (!open && !filtering()) { toggle(node.path, true); requestAnimationFrame(() => focusRow(node.path)); } else if (parentOf(rows[index + 1]?.dataset.path || '') === node.path) move(index + 1);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         if (node.kind === 'folder' && open && !filtering()) { toggle(node.path, false); requestAnimationFrame(() => focusRow(node.path)); }
@@ -502,13 +529,20 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
       const problem = el('p', { class: 'files-dialog-error small', role: 'alert', 'data-testid': 'files-dialog-error' });
       const ok = el('button', { type: 'submit', class: 'primary', 'data-testid': 'files-dialog-ok', text: t(okKey) });
       const cancel = el('button', { type: 'button', 'data-testid': 'files-dialog-cancel', text: t('files.dialog.cancel') });
+      const hint = help && el('p', { class: 'muted small files-dialog-help', text: help });
       const dialog = el('dialog', { class: 'files-dialog', 'data-testid': 'files-dialog', 'aria-label': title },
-        el('form', {}, el('h2', { text: title }), input, help && el('p', { class: 'muted small files-dialog-help', text: help }), problem,
+        el('form', {}, el('h2', { text: title }), input, hint, problem,
           el('div', { class: 'nm-actions' }, cancel, ok)));
       let result = null;
-      const validate = () => { const key = check(input.value.trim()); problem.textContent = key ? t(key) : ''; ok.disabled = !!key; return !key; };
+      const validate = () => {
+        const key = check(input.value);
+        problem.textContent = key ? t(key) : '';
+        if (hint) hint.hidden = problem.textContent === help;
+        ok.disabled = !!key;
+        return !key;
+      };
       input.addEventListener('input', validate);
-      dialog.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); if (validate()) { result = input.value.trim(); dialog.close(); } });
+      dialog.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); if (validate()) { result = input.value; dialog.close(); } });
       cancel.addEventListener('click', () => dialog.close());
       dialog.addEventListener('close', () => { dialog.remove(); resolve(result); });
       document.body.append(dialog);
@@ -546,7 +580,8 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
     toast.replaceChildren(el('span', { text }), ...actions,
       el('button', { type: 'button', class: 'linklike', 'aria-label': t('files.toast.dismiss'), text: '×', onclick: hideToast }));
     toast.hidden = false;
-    toastTimer = setTimeout(hideToast, TOAST_MS);
+    // Leave Undo reachable until dismissal, the next notice or a mod switch.
+    if (!actions.length) toastTimer = setTimeout(hideToast, TOAST_MS);
   }
   function hideToast() { clearTimeout(toastTimer); toast.hidden = true; toast.replaceChildren(); }
   // A file or folder another program has open (Windows refuses to move it) gets a message that says what to do.
@@ -559,38 +594,56 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
     if (problem) return problem;
     if (extensions && !extensions.includes(extOf(name))) return 'files.badExtension';
     const path = joinPath(folder, name);
-    if (path !== except && (filePaths().has(path) || extraFolders().has(path))) return 'files.exists';
+    if (path !== except && filePaths().has(path)) return 'files.exists';
     return null;
   };
 
   async function after(selectPath) {
-    if (selectPath !== undefined) s.selected = selectPath;
+    if (selectPath !== undefined) {
+      s.selected = selectPath;
+      expandParents(expanded(), selectPath);
+    }
+    const modId = getModId();
     await refresh();
+    if (modId !== getModId() || !root.isConnected) return;
+    if (selectPath) {
+      const file = files().find((f) => f.path === selectPath);
+      if (file && !fileMatches(file, s)) clearFilters();
+      if (file && s.view === 'category') s.sections.set(file.category, true);
+      if (folders().includes(selectPath)) {
+        clearFilters();
+        if (s.view !== 'tree') setView('tree');
+      }
+    }
     renderBody();
+    if (selectPath) focusRow(selectPath);
   }
 
   async function newFile(folder) {
+    const modId = getModId();
     const name = await askName({
       title: t('files.dialog.newFile', { folder: folder || '/' }), check: nameCheck(folder, { extensions: EDITABLE_EXT }), okKey: 'files.dialog.create',
       placeholder: t('files.placeholderFile'), help: t('files.badExtension'),
     });
-    if (!name) return;
+    if (modId !== getModId() || !name) return;
     const path = joinPath(folder, name);
     try {
       await api(`${base()}/file?path=${enc(path)}`, { method: 'PUT', headers: { 'Content-Type': 'text/plain; charset=utf-8', 'If-None-Match': '*' }, body: '' });
     } catch (error) { fail(error.status === 428 ? 'files.exists' : 'files.createFailed', error); return; }
+    if (modId !== getModId()) return;
     if (folder) expanded().add(folder);
     await after(path);
-    openFile(path);
+    if (modId === getModId() && root.isConnected) openFile(path);
   }
 
   async function newFolder(folder) {
+    const modId = getModId();
     const name = await askName({ title: t('files.dialog.newFolder', { folder: folder || '/' }), check: nameCheck(folder), okKey: 'files.dialog.create', placeholder: t('files.placeholderFolder') });
-    if (!name) return;
+    if (modId !== getModId() || !name) return;
     const path = joinPath(folder, name);
     try { await api(`${base()}/fs/mkdir?path=${enc(path)}`, { method: 'POST' }); }
     catch (error) { fail(error.status === 409 ? 'files.exists' : 'files.folderFailed', error); return; }
-    extraFolders().add(path);
+    if (modId !== getModId()) return;
     if (folder) expanded().add(folder);
     expanded().add(path);
     await after(path);
@@ -598,18 +651,19 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
 
   /** Keeps per-session folder state and editor tabs in step with a move or rename. */
   function followMove(from, to) {
-    for (const set of [extraFolders(), expanded()]) {
-      for (const path of [...set]) {
-        const next = movedPath(path, from, to);
-        if (next !== null) { set.delete(path); set.add(next); }
-      }
+    const set = expanded();
+    for (const path of [...set]) {
+      const next = movedPath(path, from, to);
+      if (next !== null) { set.delete(path); set.add(next); }
     }
     editorTabs.renamePath(from, to);
   }
 
   async function moveTo(from, to) {
+    const modId = getModId();
     try { await api(`${base()}/fs/move`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from, to }) }); }
     catch (error) { fail(error.status === 409 ? 'files.exists' : 'files.moveFailed', error); return false; }
+    if (modId !== getModId()) return;
     followMove(from, to);
     const parent = parentOf(to);
     if (parent) expanded().add(parent);
@@ -618,6 +672,7 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
   }
 
   async function rename(node) {
+    const modId = getModId();
     if (!node.path) return;
     const folder = parentOf(node.path);
     const current = nameOf(node.path);
@@ -625,7 +680,7 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
       title: t('files.dialog.rename', { name: current }), value: current, okKey: 'files.dialog.renameOk',
       check: nameCheck(folder, { except: node.path }),
     });
-    if (!name || name === current) return;
+    if (modId !== getModId() || !name || name === current) return;
     await moveTo(node.path, joinPath(folder, name));
   }
 
@@ -637,16 +692,19 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
   }
 
   async function duplicate(node) {
+    const modId = getModId();
     const folder = parentOf(node.path);
     const name = await askName({ title: t('files.dialog.duplicate', { name: nameOf(node.path) }), value: copyName(node.path, filePaths()), check: nameCheck(folder), okKey: 'files.dialog.duplicateOk' });
-    if (!name) return;
+    if (modId !== getModId() || !name) return;
     const to = joinPath(folder, name);
     try { await api(`${base()}/fs/copy`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ from: node.path, to }) }); }
     catch (error) { fail(error.status === 409 ? 'files.exists' : 'files.copyFailed', error); return; }
+    if (modId !== getModId()) return;
     await after(to);
   }
 
   async function remove(node) {
+    const modId = getModId();
     if (!node.path) return;
     const dirty = editorTabs.dirtyPaths().filter((p) => isInside(p, node.path));
     const folder = node.kind === 'folder';
@@ -655,16 +713,17 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
       dirty.length ? t('files.confirmDeleteDirty') : '',
     ].filter(Boolean).join(' ');
     const yes = await confirmDialog({ title: t('files.dialog.delete'), message, okKey: 'files.dialog.deleteOk', danger: true });
-    if (!yes) return;
+    if (modId !== getModId() || !yes) return;
 
-    const modId = getModId();
     let trashId;
     try { ({ trashId } = await api(`${base()}/file?path=${enc(node.path)}`, { method: 'DELETE' })); }
     catch (error) { fail('files.deleteFailed', error); return; }
+    if (modId !== getModId()) return;
     editorTabs.closePaths(node.path);
-    for (const path of [...extraFolders()]) if (isInside(path, node.path)) extraFolders().delete(path);
+    for (const path of [...expanded()]) if (isInside(path, node.path)) expanded().delete(path);
     if (s.selected && isInside(s.selected, node.path)) s.selected = parentOf(node.path) || null;
     await after();
+    if (modId !== getModId()) return;
     showToast(t('files.deleted', { name: nameOf(node.path) }), [
       el('button', { type: 'button', 'data-testid': 'files-undo', text: t('files.undo'), onclick: () => undo(modId, trashId, node) }),
     ]);
@@ -675,8 +734,9 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
     if (modId !== getModId()) return;
     try { await api(`${base()}/trash/${enc(trashId)}/restore`, { method: 'POST' }); }
     catch (error) { fail(error.status === 409 ? 'files.restoreOccupied' : 'files.restoreFailed', error); return; }
-    if (node.kind === 'folder') extraFolders().add(node.path);
+    if (modId !== getModId()) return;
     await after(node.path);
+    if (modId !== getModId()) return;
     showToast(t('files.restored', { name: nameOf(node.path) }));
   }
 
@@ -687,6 +747,7 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
   }
 
   function pickUpload(folder) {
+    uploadMod = getModId();
     uploadTarget = folder;
     uploadInput.click();
   }
@@ -695,10 +756,14 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
   async function upload(folder, list, skippedFolders = 0) {
     if (!isEditable() || s.busy) return;
     s.busy = true;
+    const modId = getModId();
+    const endpointBase = base();
+    let lastPath;
     let done = 0;
     const problems = [];
     try {
       for (const file of list) {
+        if (modId !== getModId()) return;
         const ext = extOf(file.name);
         const problem = validateName(file.name);
         const path = joinPath(folder, file.name);
@@ -707,8 +772,9 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
         try {
           const endpoint = EDITABLE_EXT.includes(ext) ? 'file' : 'asset';
           const type = endpoint === 'file' ? 'text/plain; charset=utf-8' : 'application/octet-stream';
-          await api(`${base()}/${endpoint}?path=${enc(path)}`, { method: 'PUT', headers: { 'Content-Type': type, 'If-None-Match': '*' }, body: file });
+          await api(`${endpointBase}/${endpoint}?path=${enc(path)}`, { method: 'PUT', headers: { 'Content-Type': type, 'If-None-Match': '*' }, body: file });
           done++;
+          lastPath = path;
         } catch (error) {
           problems.push(error.status === 428 ? t('files.uploadExists', { name: file.name }) : `${file.name}: ${error.message}`);
         }
@@ -716,9 +782,11 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
     } finally {
       s.busy = false;
     }
+    if (modId !== getModId()) return;
     if (skippedFolders) problems.push(t('files.uploadFolders', { count: skippedFolders }));
     if (folder) expanded().add(folder);
-    if (done) await after();
+    if (done) await after(lastPath);
+    if (modId !== getModId()) return;
     showToast([t('files.uploaded', { done, total: list.length }), ...problems].join(' · '), [], problems.length > 0);
   }
 
@@ -726,6 +794,12 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
 
   return {
     element: root,
+    focusFiles(category = '', name = '') {
+      s.name = name;
+      s.category = category;
+      s.unusedOnly = false;
+      s.selected = null;
+    },
 
     /** Draws the tab for the overview `o` and returns the persistent element. */
     render(o) {
@@ -743,6 +817,8 @@ export function createFilesView({ api, el, getModId, isEditable, openFile, refre
 
     /** The page switched to another mod. */
     reset() {
+      clearFilters();
+      s.sections.clear();
       s.selected = null;
       closeMenu(false);
       hideToast();

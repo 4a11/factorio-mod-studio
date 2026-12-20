@@ -28,7 +28,7 @@ internal static class BuildApi
 
     private static IResult Error(int status, string message) => Json(new { error = message }, status);
 
-    public static void Map(WebApplication app, ModCatalog catalog, BuildJobs jobs)
+    public static void Map(WebApplication app, ModCatalog catalog, BuildJobs jobs, UiOptions options)
     {
         // `installation` (optional, an installation id) describes a manual choice instead of the automatic one.
         app.MapGet("/api/environment", (HttpContext http, string? modId, string? installation) =>
@@ -55,6 +55,23 @@ internal static class BuildApi
             });
         });
 
+        app.MapPost("/api/mods/{id}/launch", async (HttpContext http, string id) =>
+        {
+            var entry = catalog.Find(id);
+            if (entry is null) return Error(404, "Unknown mod.");
+            if (!entry.Editable) return Error(403, "Read-only mod.");
+            try
+            {
+                var body = await ReadLimited(http.Request.Body, MaxJobBodyBytes, http.RequestAborted);
+                var error = Parse(body, out var request);
+                if (error is not null || request?.Launch is null) return Error(400, error ?? "Missing launch selection.");
+                return Json(jobs.PreviewLaunch(entry, request));
+            }
+            catch (InvalidDataException) { return Error(413, "Request too large."); }
+            catch (Exception ex) when (ex is FmsException or IOException or UnauthorizedAccessException or JsonException)
+            { return Error(422, ex.Message); }
+        });
+
         app.MapPost("/api/mods/{id}/jobs", async (HttpContext http, string id) =>
         {
             var entry = catalog.Find(id);
@@ -74,11 +91,77 @@ internal static class BuildApi
             if (request.Installation is not null && !jobs.GetCandidates(refresh: true).Any(c => string.Equals(c.Id, request.Installation, StringComparison.OrdinalIgnoreCase)))
                 return Error(StatusCodes.Status400BadRequest, "\"installation\" is not a known Factorio installation.");
 
+            if (request.PackId is { } idOfPack)
+            {
+                var packed = jobs.History.Read(id).Entries.FirstOrDefault(e => e.Id == idOfPack && IsPack(e));
+                if (packed is null) return Error(404, "Unknown build for this mod.");
+                if (packed.Errors != 0) return Error(422, "Rebuild without validation errors.");
+                request = request with { Packed = packed };
+            }
             var (started, busy) = jobs.TryStart(entry, request);
             if (busy is not null)
                 return Json(new { error = "Another job is still running.", jobId = busy.Id }, StatusCodes.Status409Conflict);
+            if (started is null) return Error(409, "An upload is in progress.");
 
             return Json(jobs.Snapshot(started!, 0), StatusCodes.Status202Accepted);
+        });
+
+        app.MapGet("/api/mods/{id}/archive", (HttpContext http, string id, string? packId) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            var entry = catalog.Find(id);
+            if (entry is null || !entry.Editable) return Error(404, "Unknown workspace mod.");
+            var history = jobs.History.Read(id);
+            var builds = history.Entries.Where(IsPack).ToArray();
+            var pack = builds.FirstOrDefault(e => packId is null || e.Id == packId);
+            if (pack?.Archive is not { } zip)
+                return packId != null ? Error(404, "Unknown build.") : Json(new { exists = false, history.Incomplete });
+            var integrity = "ok";
+            try { using var check = zip.OpenVerified(jobs.DistDirectory); }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { integrity = "missing"; }
+            catch (Exception ex) when (ex is FmsException or IOException or UnauthorizedAccessException) { integrity = "invalid"; }
+            bool? changed = null;
+            if (integrity == "ok")
+            {
+                try { changed = !zip.MatchesSources(entry.Path, jobs.DistDirectory); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+            var last = integrity == "ok" ? LastTest(history.Entries, pack) : null;
+            return Json(new { exists = true, packId = pack.Id, zip.Name, zip.Sha256, integrity, changed, blocked = pack.Errors != 0,
+                history.Incomplete, state = last?.State, profile = last?.Profile, gameVersion = last?.GameVersion, startedAt = last?.StartedAt,
+                builds = builds.Select(e => new { e.Id, e.Archive!.Name, e.StartedAt, e.Archive.Sha256 }) });
+        });
+
+        if (options.Desktop)
+        {
+            // A filename alone could now refer to a different build. Only reveal the recorded bytes.
+            app.MapPost("/api/mods/{id}/archive/reveal", (string id, string packId) =>
+            {
+                if (catalog.Find(id) is not { Editable: true }) return Error(404, "Unknown workspace mod.");
+                var pack = jobs.History.Read(id).Entries.FirstOrDefault(e => e.Id == packId && IsPack(e));
+                if (pack?.Archive is not { } archive) return Error(404, "Unknown build.");
+                try
+                {
+                    using var file = archive.OpenVerified(jobs.DistDirectory);
+                    return FilesApi.Reveal(file.Name, true, options.FileManager);
+                }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    return Error(404, "Archive missing.");
+                }
+                catch (Exception ex) when (ex is FmsException or IOException or UnauthorizedAccessException)
+                {
+                    return Error(409, "Cannot verify the selected archive.");
+                }
+            });
+        }
+
+        app.MapGet("/api/mods/{id}/history", (HttpContext http, string id) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            if (catalog.Find(id) is null) return Error(404, "Unknown mod.");
+            var (entries, incomplete) = jobs.History.Read(id);
+            return Json(new { entries, incomplete, limit = BuildHistory.Limit });
         });
 
         app.MapGet("/api/jobs", (HttpContext http, string? modId) =>
@@ -105,8 +188,13 @@ internal static class BuildApi
             var job = jobs.Find(jobId);
             if (job is null) return Error(StatusCodes.Status404NotFound, "Unknown job.");
 
-            if (!await jobs.CancelAsync(job)) return Json(new { error = "The job has already finished.", job = jobs.Snapshot(job, null) }, StatusCodes.Status409Conflict);
-            return Json(jobs.Snapshot(job, 0));
+            return await jobs.CancelAsync(job) switch
+            {
+                CancelOutcome.Cancelled => Json(jobs.Snapshot(job, 0)),
+                CancelOutcome.TimedOut => Json(new { error = "Stopping the job is taking longer than expected. Check its status.", job = jobs.Snapshot(job, null) }, StatusCodes.Status504GatewayTimeout),
+                CancelOutcome.AlreadyRequested => Json(new { error = "Cancellation is already in progress.", job = jobs.Snapshot(job, null) }, StatusCodes.Status409Conflict),
+                _ => Json(new { error = "The job has already finished.", job = jobs.Snapshot(job, null) }, StatusCodes.Status409Conflict)
+            };
         });
 
         // ------------------------------------------------------------ the game's own data (a "dump" job writes it)
@@ -179,6 +267,16 @@ internal static class BuildApi
             if (!info.Exists || (info.Attributes & FileAttributes.ReparsePoint) != 0) return Error(StatusCodes.Status404NotFound, "File not found.");
 
             http.Response.Headers.CacheControl = "no-store";
+            if (http.Request.Query.TryGetValue("sha256", out var expected))
+            {
+                try
+                {
+                    var source = new PackedArchive(name, expected.ToString(), "").OpenVerified(dist);
+                    return Results.File(source, "application/zip", fileDownloadName: name);
+                }
+                catch (Exception ex) when (ex is IOException or FmsException or UnauthorizedAccessException)
+                { return Error(409, "ZIP verification failed. Refresh the build status."); }
+            }
             return Results.File(full, "application/zip", fileDownloadName: name);
         });
     }
@@ -234,13 +332,45 @@ internal static class BuildApi
                 installation = text;
             }
 
-            request = new JobRequest(kind, ticks, seed, timeout, force, installation);
+            LaunchSelection? launch = null;
+            if (root.TryGetProperty("launch", out var value))
+            {
+                if (kind is not (JobKind.Run or JobKind.Smoke or JobKind.Try) || value.ValueKind != JsonValueKind.Object ||
+                    value.EnumerateObject().Any(p => p.Name is not ("profile" or "save" or "mods" or "includeGameSaves")))
+                    return "Invalid launch selection.";
+                launch = value.Deserialize<LaunchSelection>(BuildJson);
+                if (launch?.Profile is not { Length: > 0 and <= 128 } || launch.Mods is null ||
+                    launch.Mods.Any(m => string.IsNullOrWhiteSpace(m)) || launch.Save is null ||
+                    (launch.Save is not ("profile" or "none") && !ValidSaveId(launch.Save)))
+                    return "Invalid launch selection.";
+            }
+            string? packId = null;
+            if (root.TryGetProperty("packId", out var build))
+            {
+                if (kind != JobKind.Smoke || build.ValueKind != JsonValueKind.String ||
+                    build.GetString() is not { Length: 32 } id || !id.All(char.IsAsciiHexDigit))
+                    return "Expected a pack job ID for a smoke test.";
+                packId = id;
+            }
+            request = new JobRequest(kind, ticks, seed, timeout, force, installation, launch, packId);
             return null;
         }
         catch (JsonException)
         {
             return "The body is not valid JSON.";
         }
+    }
+
+    internal static HistoryEntry? LastTest(HistoryEntry[] entries, HistoryEntry pack) =>
+        entries.FirstOrDefault(e => e.Kind == JobKind.Smoke && e.PackId == pack.Id && e.Archive == pack.Archive);
+
+    internal static bool IsPack(HistoryEntry e) => e.Kind == JobKind.Pack && e.State == JobState.Succeeded &&
+        e.Archive is { Name.Length: > 0, Sha256.Length: 64, Sources.Length: 64 };
+
+    private static bool ValidSaveId(string value)
+    {
+        var id = value.StartsWith('G') ? value[1..] : value;
+        return id.Length == 20 && id.All(char.IsAsciiHexDigit);
     }
 
     internal static async Task<byte[]> ReadLimited(Stream input, long limit, CancellationToken ct)

@@ -5,7 +5,7 @@ namespace FactorioModStudio.Core;
 /// <summary>A Factorio mod version: three numbers, each in 0..65535.</summary>
 public readonly record struct ModVersion(int Major, int Minor, int Patch) : IComparable<ModVersion>
 {
-    private static readonly Regex Pattern = new(@"^(\d{1,5})\.(\d{1,5})\.(\d{1,5})$", RegexOptions.Compiled);
+    private static readonly Regex Pattern = new(@"^([0-9]{1,5})\.([0-9]{1,5})\.([0-9]{1,5})$", RegexOptions.Compiled);
 
     public static bool TryParse(string? text, out ModVersion version)
     {

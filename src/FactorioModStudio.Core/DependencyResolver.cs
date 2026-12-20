@@ -9,8 +9,13 @@ public static class DependencyResolver
     public static bool IsBundled(string name) => name is "base" or "core" or "space-age" or "quality" or "elevated-rails";
     private static bool Required(Dependency d) => d.Kind is DependencyKind.Required or DependencyKind.NoLoadOrder;
 
-    public static DependencyResolution Resolve(ModInfo info, IReadOnlyList<AvailableMod> available, IEnumerable<string> extras)
+    public static DependencyResolution Resolve(ModInfo info, IReadOnlyList<AvailableMod> available, IEnumerable<string> extras) =>
+        Resolve(info, available, extras, null);
+
+    internal static DependencyResolution Resolve(ModInfo info, IReadOnlyList<AvailableMod> available, IEnumerable<string> extras,
+        Func<IReadOnlyList<Dependency>, string?>? checkGame, Func<string, bool>? bundledGame = null)
     {
+        var isGame = bundledGame ?? IsBundled;
         if (info.RawDependencies.Any(s => !Dependency.TryParse(s, out _))) return new([], [], "Invalid dependency in info.json.");
         var initial = info.ParsedDependencies.Select(d => (Dep: d, By: info.Name ?? "project")).ToList();
         foreach (var spec in extras)
@@ -24,7 +29,12 @@ public static class DependencyResolver
         {
             if (++attempts > 10000) { error = "Dependency resolution exceeded its search limit. Narrow the version requirements."; return null; }
             var requirements = initial.Concat(chosen.Values.SelectMany(m => m.Dependencies.Select(d => (Dep: d, By: m.Name)))).ToList();
-            foreach (var (dep, by) in requirements.Where(r => !IsBundled(r.Dep.Name)))
+            if (checkGame?.Invoke(requirements.Select(r => r.Dep).ToList()) is { } problem)
+            {
+                error = problem;
+                return null;
+            }
+            foreach (var (dep, by) in requirements.Where(r => !isGame(r.Dep.Name)))
             {
                 ModVersion? version = chosen.TryGetValue(dep.Name, out var selected) ? selected.Version :
                     dep.Name == info.Name && ModVersion.TryParse(info.Version, out var own) ? own : null;
@@ -36,7 +46,7 @@ public static class DependencyResolver
                     return null;
                 }
             }
-            var next = requirements.FirstOrDefault(r => Required(r.Dep) && !IsBundled(r.Dep.Name) && r.Dep.Name != info.Name && !chosen.ContainsKey(r.Dep.Name));
+            var next = requirements.FirstOrDefault(r => Required(r.Dep) && !isGame(r.Dep.Name) && r.Dep.Name != info.Name && !chosen.ContainsKey(r.Dep.Name));
             if (next.Dep is null) return chosen;
             var candidates = available.Where(m => m.Name == next.Dep.Name).OrderByDescending(m => m.Version).ToList();
             var constraints = requirements.Where(r => r.Dep.Name == next.Dep.Name).ToList();
@@ -53,7 +63,7 @@ public static class DependencyResolver
         var solution = Search(new());
         if (solution is null) return new([], [], error);
         var bundled = initial.Select(r => r.Dep).Concat(solution.Values.SelectMany(m => m.Dependencies))
-            .Where(d => Required(d) && IsBundled(d.Name) && d.Name is not "base" and not "core").Select(d => d.Name).Distinct().ToList();
+            .Where(d => Required(d) && isGame(d.Name) && d.Name is not "base" and not "core").Select(d => d.Name).Distinct().ToList();
         return new(solution.Values.ToList(), bundled, null);
     }
 

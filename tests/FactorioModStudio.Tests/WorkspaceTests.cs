@@ -121,6 +121,100 @@ public class WorkspaceTests
     }
 
     [Fact]
+    public async Task Save_DetectsSameLengthEditWithRestoredTimestamp()
+    {
+        using var project = new TempDir();
+        using var workspace = new TempDir();
+        workspace.Write("alpha/info.json", InfoFor("alpha"));
+        var path = workspace.Combine("alpha", "data.lua");
+        File.WriteAllText(path, "-- v1");
+        var stamp = File.GetLastWriteTimeUtc(path);
+        await using var ui = await Start(project, workspace);
+        using var http = Client(ui);
+        var id = await WorkspaceModId(http, "alpha");
+        using var read = await http.GetAsync($"/api/mods/{id}/file?path=data.lua");
+        File.WriteAllText(path, "-- v2");
+        File.SetLastWriteTimeUtc(path, stamp);
+
+        using var stale = await http.SendAsync(Put(id, "data.lua", "-- mine", read.Headers.ETag!.ToString()));
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("-- v2", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public async Task Save_RejectsLossyConversion()
+    {
+        using var project = new TempDir();
+        using var workspace = new TempDir();
+        workspace.Write("alpha/info.json", InfoFor("alpha"));
+        var path = workspace.Combine("alpha", "data.lua");
+        byte[] bytes = [0xff, 0x41];
+        File.WriteAllBytes(path, bytes);
+        await using var ui = await Start(project, workspace);
+        using var http = Client(ui);
+        var id = await WorkspaceModId(http, "alpha");
+        using var read = await http.GetAsync($"/api/mods/{id}/file?path=data.lua");
+        using var lossy = await http.SendAsync(Put(id, "data.lua", "changed", read.Headers.ETag!.ToString()));
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, lossy.StatusCode);
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+        Assert.True(read.Headers.Contains("X-FMS-Read-Only"));
+    }
+
+    [Fact]
+    public async Task Save_ChecksSizeAfterRestoringCrlf()
+    {
+        using var project = new TempDir();
+        using var workspace = new TempDir();
+        workspace.Write("alpha/info.json", InfoFor("alpha"));
+        workspace.Write("alpha/data.lua", "-- v1\r\n");
+        await using var ui = await Start(project, workspace);
+        using var http = Client(ui);
+        var id = await WorkspaceModId(http, "alpha");
+        using var read = await http.GetAsync($"/api/mods/{id}/file?path=data.lua");
+        using var large = await http.SendAsync(Put(id, "data.lua", new string('\n', 1050000), read.Headers.ETag!.ToString()));
+        Assert.Equal((HttpStatusCode)413, large.StatusCode);
+        Assert.Equal("-- v1\r\n", File.ReadAllText(workspace.Combine("alpha", "data.lua")));
+    }
+
+    [Fact]
+    public async Task Save_ConcurrentWritesWithSameTagHaveOneWinner()
+    {
+        using var project = new TempDir();
+        using var workspace = new TempDir();
+        workspace.Write("alpha/info.json", InfoFor("alpha"));
+        workspace.Write("alpha/data.lua", "-- start");
+        await using var ui = await Start(project, workspace);
+        using var http = Client(ui);
+        var id = await WorkspaceModId(http, "alpha");
+        using var read = await http.GetAsync($"/api/mods/{id}/file?path=data.lua");
+        var tag = read.Headers.ETag!.ToString();
+        for (var round = 0; round < 12; round++)
+        {
+            // Each batch edits the preceding winner's revision. No two requests send the same bytes.
+            var replies = await Task.WhenAll(Enumerable.Range(0, 6).Select(async i =>
+            {
+                var text = $"-- {round}-{i}";
+                using var request = Put(id, "data.lua", text, tag);
+                using var reply = await http.SendAsync(request);
+                var body = await reply.Content.ReadAsStringAsync();
+                return (text, reply.StatusCode, body);
+            }));
+            var winner = Assert.Single(replies, r => r.StatusCode == HttpStatusCode.OK);
+            Assert.Equal(winner.text, File.ReadAllText(workspace.Combine("alpha", "data.lua")));
+            var savedTag = UiServer.TextTag(Encoding.UTF8.GetBytes(winner.text));
+            Assert.NotEqual(tag, savedTag);
+            foreach (var reply in replies)
+            {
+                var expected = reply.text == winner.text ? HttpStatusCode.OK : HttpStatusCode.Conflict;
+                Assert.True(reply.StatusCode == expected, $"{reply.text}: expected {expected}, got {reply.StatusCode} {reply.body}");
+                using var json = JsonDocument.Parse(reply.body);
+                Assert.Equal(savedTag, json.RootElement.GetProperty("etag").GetString());
+            }
+            tag = savedTag;
+        }
+    }
+
+    [Fact]
     public async Task Save_PreservesCrlfAndBom()
     {
         using var project = new TempDir();

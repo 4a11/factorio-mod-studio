@@ -7,14 +7,16 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>fmstudio</ToolCommandName>
     <PackageId>FactorioModStudio.Cli</PackageId>
-    <Description>Command-line toolkit for Factorio mod developers: validate, pack, run profiles, analyze logs, smoke-test.</Description>
+    <Title>Factorio Mod Studio CLI (fmstudio)</Title>
+    <Description>Build and test Factorio mods from the command line or GitHub Actions. Use fmstudio to validate a mod, update its version and changelog, package a ZIP and test that exact archive in an isolated Factorio profile. Run fmstudio ui to open the local browser editor.</Description>
+    <PackageReleaseNotes>0.5.0 adds fmstudio bump with a dry run, fmstudio init --ci for GitHub Actions and fmstudio smoke --pack with the ZIP name and SHA-256 in the JSON report. New mod IDs must be 4–49 characters long. Existing IDs are preserved.</PackageReleaseNotes>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageTags>factorio;factorio-mod;modding;mod-tools;dotnet-tool</PackageTags>
+    <PackageTags>factorio;factorio-mod;fmstudio;modding;mod-tools;dotnet-tool;smoke-testing;github-actions</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\FactorioModStudio.Core\FactorioModStudio.Core.csproj" />
-    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Update="README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 
   <ItemGroup>

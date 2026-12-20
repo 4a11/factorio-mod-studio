@@ -6,7 +6,7 @@
 bevor das Spiel es tut, sie übersetzen, ein sauberes Release packen und sie mit einem isolierten Mod-Satz testen: in einem eigenen
 Programmfenster, auf der Kommandozeile oder im Browser. Alles läuft auf Ihrem Rechner, neben Ihrem gewohnten Code-Editor.
 
-> **Frühe Version ([0.4.0](https://github.com/4a11/factorio-mod-studio/releases/tag/v0.4.0)).** Die Logik ist durch Tests abgedeckt; `smoke` ist mit Factorio 1.1, 2.0 und 2.1 unter Linux (CI) geprüft, `run` mit 2.1
+> **Frühe Version ([0.5.0](CHANGELOG.md#050)).** Die Logik ist durch Tests abgedeckt; `smoke` ist mit Factorio 1.1, 2.0 und 2.1 unter Linux (CI) geprüft, `run` mit 2.1
 > unter Windows. macOS wurde noch nicht ausprobiert. Rückmeldungen und Fehlerberichte sind sehr willkommen.
 > Die Desktop-App läuft unter Windows und Linux (ausprobiert mit Fedora 45 und KDE Plasma); für macOS ist sie gebaut, aber noch nicht ausprobiert.
 > Inoffizielles Community-Projekt, nicht mit Wube Software verbunden. „Factorio“ ist eine Marke der Wube Software Ltd.
@@ -66,19 +66,20 @@ also [eröffnen Sie ein Issue](https://github.com/4a11/factorio-mod-studio/issue
 
 
 **0.5: Release-Ablauf**
-- [ ] Version erhöhen und Changelog-Eintrag in einem Schritt (`fmstudio bump patch|minor|major`)
-- [ ] Upload auf das Factorio-Mod-Portal (optional, mit Ihrem eigenen API-Schlüssel)
-- [ ] ein fertiger GitHub-Actions-Workflow (`fmstudio init --ci`): bei jedem Push prüfen, packen und smoke-testen
-- [ ] Build: Profil, zusätzliche Mods und einen Spielstand wählen; ein Verlauf der Läufe zum Vergleichen
+- [x] Version erhöhen und Changelog-Eintrag in einem Schritt (`fmstudio bump patch|minor|major`)
+- [x] Upload auf das Factorio-Mod-Portal (optional, mit Ihrem eigenen API-Schlüssel)
+- [x] ein fertiger GitHub-Actions-Workflow (`fmstudio init --ci`): bei jedem Push prüfen, packen und smoke-testen
+- [x] Build: Profil, zusätzliche Mods und einen Spielstand wählen; ein Verlauf der Läufe zum Vergleichen
 
 **0.6: Grafik**
 - [ ] ein Sprite-Editor im Studio: Icons und Sprites erstellen und bearbeiten, Animationen bauen (Frames, Spritesheet, Live-Vorschau), ohne das Studio zu verlassen
 
-**0.7: Blender**
-- [ ] Factorio Mod Studio mit Blender integrieren
+**0.7: Benutzeroberflächen für Mods**
+- [ ] Einen eigenen Tab **Oberflächen** mit integriertem Editor auf Basis von [Factorio Menu Designer](https://github.com/echochamber/factorio-menu-designer) hinzufügen. Layouts im Format `.fui.lua` über **Dateien** öffnen.
+- [ ] Layouts in der Vorschau prüfen, Eigenschaften bearbeiten und den erzeugten Lua-Code vor dem Export ansehen. Das Menü in Factorio testen.
 
-**0.8: Welten**
-- [ ] ein Karteneditor: neue Planeten und Oberflächen, Biome (welche Kacheln, Dekorationen, Ressourcen und Gegner wo erscheinen, über Autoplace und Noise-Ausdrücke) und Einstellungen der Kartengenerierung, mit einer Vorschau des erzeugten Geländes
+**0.8: Blender**
+- [ ] Einen Blender-Adapter hinzufügen, der Gegenstandssymbole und animierte Gebäudesprites aus Blender-Modellen rendert und in eine Mod importiert.
 
 **0.9: Mod-Sammlungen und Abhängigkeiten**
 - [ ] Ein Profil mit genauen Mod-Versionen speichern und in einem leeren Arbeitsverzeichnis wiederherstellen.
@@ -90,8 +91,9 @@ also [eröffnen Sie ein Issue](https://github.com/4a11/factorio-mod-studio/issue
 - [ ] Getestete Kombinationen aus Betriebssystem und Factorio-Version, das Ergebnis des Starttests unter macOS und die visuell bearbeitbaren Prototypen dokumentieren.
 
 **Später**
+- ein öffentliches Plugin-SDK und ein Marktplatz für Plugins
+- ein Karteneditor: neue Planeten und Oberflächen, Biome (welche Kacheln, Dekorationen, Ressourcen und Gegner wo erscheinen, über Autoplace und Noise-Ausdrücke) und Einstellungen der Kartengenerierung, mit einer Vorschau des erzeugten Geländes
 - Spielbalance über eine separate Patch-Mod mit einsehbarem Lua-Code anpassen.
-- Tests, die für [FactorioTest](https://mods.factorio.com/mod/factorio-test) geschrieben sind, aus dem Studio starten
 - eine Editor-Erweiterung (VS Code) auf derselben API
 
 ## Warum

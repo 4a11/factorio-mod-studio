@@ -53,7 +53,7 @@ public static class Program
     {
         try
         {
-            if (args.Length == 0 || args[0] is "help" or "--help" or "-h")
+            if (args.Length == 0 || args[0] == "help" || args.Any(arg => arg is "--help" or "-h"))
             {
                 output.WriteLine(HelpText);
                 return args.Length == 0 ? ExitUsageError : ExitOk;
@@ -67,11 +67,13 @@ public static class Program
 
             var command = args[0];
             var cmd = CommandLine.Parse(args.Skip(1));
+            cmd.Validate(command);
             runner ??= new ProcessRunner();
 
             return command switch
             {
                 "init" => Init(cmd, output),
+                "bump" => Bump(cmd, output),
                 "validate" => Validate(cmd, output),
                 "pack" => Pack(cmd, output),
                 "prepare" => Prepare(cmd, output),
@@ -86,9 +88,12 @@ public static class Program
                 _ => UnknownCommand(command, error)
             };
         }
-        catch (FmsException ex)
+        catch (Exception ex) when (ex is FmsException or IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            error.WriteLine($"error: {ex.Message}");
+            if (args[0] is "new" or "add" or "bump" && args.Contains("--json"))
+                error.WriteLine(JsonSerializer.Serialize(new { Error = ex.Message, Kind = "usage" }, NewJson));
+            else
+                error.WriteLine($"error: {ex.Message}");
             return ExitUsageError;
         }
     }
@@ -245,20 +250,62 @@ public static class Program
         return string.IsNullOrEmpty(modName) ? suffix : $"{modName}-{suffix}";
     }
 
+    private static int Bump(CommandLine cmd, TextWriter output)
+    {
+        var kind = cmd.Positional.FirstOrDefault();
+        if (kind is not ("patch" or "minor" or "major"))
+            throw new FmsException("Usage: fmstudio bump patch|minor|major [--notes TEXT] [--dry-run]");
+        var root = LoadProject(cmd).ModDirectory;
+        if (!File.Exists(Path.Combine(root, "info.json")))
+            throw new FmsException($"No info.json in {root}. Select the mod with -p or set modPath in fmstudio.json.");
+        try
+        {
+            var files = new ReleaseFiles(root);
+            var draft = files.Draft;
+            var choice = draft.Choices.SingleOrDefault(c => c.Kind == kind)
+                ?? throw new FmsException($"Cannot increment {kind} beyond 65535.");
+            if (choice.ExistingBody is not null && cmd.Has("--notes", "--category", "--date"))
+                throw new FmsException($"changelog.txt already has an entry for {choice.Version}. Omit the changelog options to keep it.");
+            var notes = choice.ExistingBody ?? cmd.Get("--notes") ?? $"Release {choice.Version}.";
+            var edit = draft.Plan(kind, notes, cmd.Get("--category") ?? "Changes",
+                cmd.Get("--date") ?? DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+            var dryRun = cmd.Has("--dry-run");
+            if (dryRun) files.Preview(edit);
+            else files.Apply(edit);
+            if (cmd.Has("--json"))
+                output.WriteLine(JsonSerializer.Serialize(new { previousVersion = draft.Current, edit.Version, edit.Entry,
+                    logChanged = files.LogChanged(edit), dryRun }, NewJson));
+            else
+            {
+                output.WriteLine($"{(dryRun ? "Preview" : "Updated")} info.json: {draft.Current} -> {edit.Version}");
+                output.WriteLine(files.LogChanged(edit) ? "changelog.txt:" : "Keeping the existing changelog.txt entry:");
+                output.WriteLine(edit.Entry);
+            }
+            return ExitOk;
+        }
+        catch (JsonException ex) { throw new FmsException($"Invalid info.json: {ex.Message}", ex); }
+        catch (System.Text.DecoderFallbackException ex) { throw new FmsException("Release files must be UTF-8.", ex); }
+        catch (FmsException ex)
+        {
+            throw new FmsException(ex.Message switch
+            {
+                "version" => "Expected one valid version in info.json (MAJOR.MINOR.PATCH).",
+                "malformed" => "Invalid or duplicate version entries in changelog.txt.",
+                "format" => "Check the changelog entry, --notes and --category.",
+                "date" => "Use a valid date in YYYY-MM-DD format.",
+                "conflict" => "Release files changed during the operation. Review them before retrying.",
+                "large" => "Release files may not exceed 2 MiB each.",
+                "readOnly" => "Release files must be regular writable files in the mod folder.",
+                "rollback" => "Could not restore changelog.txt. Inspect the release files and .release-*.tmp backups before retrying.",
+                _ => ex.Message
+            }, ex);
+        }
+    }
+
     private static int Init(CommandLine cmd, TextWriter output)
     {
         var root = Path.GetFullPath(cmd.Get("--project", "-p") ?? Directory.GetCurrentDirectory());
-        var path = Path.Combine(root, ProjectConfig.FileName);
-        if (File.Exists(path))
-        {
-            output.WriteLine($"{ProjectConfig.FileName} already exists; leaving it unchanged.");
-            return ExitOk;
-        }
-
-        Directory.CreateDirectory(root);
-        File.WriteAllText(path, ProjectConfig.Template + Environment.NewLine);
-        output.WriteLine($"Created {path}");
-        output.WriteLine("Add `.fmstudio/` and `dist/` to your .gitignore.");
+        ProjectInit.Create(root, cmd.Has("--ci"), output);
         return ExitOk;
     }
 
@@ -381,10 +428,11 @@ public static class Program
     /// <paramref name="installMissing"/>: when nothing matches, called with what to install (the mod's MAJOR.MINOR, or the exact release its
     /// base dependency pins, see <see cref="FactorioInstallations.InstallSpec"/>); returns the executable.
     /// </summary>
-    private static string ChooseFactorio(CommandLine cmd, ProjectContext context, TextWriter log, bool play = false, Func<string, string>? installMissing = null)
+    private static string ChooseFactorio(CommandLine cmd, ProjectContext context, TextWriter log, bool play = false,
+        Func<string, string>? installMissing = null, ModInfo? packed = null)
     {
-        var modVersion = ProjectModFactorioVersion(context);
-        var baseRequirement = ProjectModBaseRequirement(context);
+        var modVersion = packed is null ? ProjectModFactorioVersion(context) : packed.FactorioVersion;
+        var baseRequirement = packed is null ? ProjectModBaseRequirement(context) : FactorioInstallations.BaseRequirement(packed.ParsedDependencies);
         string path;
         string? version;
 
@@ -573,7 +621,7 @@ public static class Program
         UpdateChannel channel;
         if (cmd.Get("--channel") is { } text)
         {
-            channel = StudioUpdates.ParseChannel(text) ?? throw new FmsException($"\"{text}\" is not an update channel; use stable (releases: 0.3.0, 0.4.0) or preview (also 0.3.1, 0.3.2 ...).");
+            channel = StudioUpdates.ParseChannel(text) ?? throw new FmsException($"--channel expects stable or preview, got \"{text}\".");
             UpdateSettings.WriteChannel(channel);
         }
         else channel = UpdateSettings.Channel(StudioUpdates.CurrentVersion);
@@ -720,39 +768,70 @@ public static class Program
 
     private static int Smoke(CommandLine cmd, TextWriter output, TextWriter error, IProcessRunner runner, HttpClient? http)
     {
+        var options = new SmokeOptions(
+            Ticks: cmd.GetInt("--ticks") ?? 600,
+            Seed: cmd.GetInt("--seed") ?? 1,
+            StepTimeout: TimeSpan.FromMinutes(cmd.GetInt("--timeout") ?? 5));
+
         var context = LoadProject(cmd);
         var name = cmd.Positional.FirstOrDefault() ?? "default";
         var profileConfig = context.GetProfile(name);
 
         var json = cmd.Has("--json");
         var log = json ? error : output; // keep stdout clean for JSON consumers
-        var factorio = ChooseFactorio(cmd, context, log,
-            installMissing: cmd.Has("--install") ? branch => InstallBranch(branch, log, runner, http) : null);
-
-        var validation = ModValidator.Validate(context.ModDirectory);
-        if (validation.HasErrors)
+        PackedArchive? archive = null;
+        ModInfo? packed = null;
+        if (cmd.Has("--pack"))
         {
-            Reporting.PrintValidation(log, validation);
-            log.WriteLine("Smoke test not started: fix the validation errors first.");
-            return ExitProblemsFound;
+            var dist = Path.Combine(context.Root, "dist");
+            var pack = ModPackager.PackTracked(context.ModDirectory, dist, false, out archive);
+            Reporting.PrintValidation(log, pack.Validation);
+            if (!pack.Success || archive is null)
+            {
+                log.WriteLine("Smoke test not started: no valid ZIP was built.");
+                return ExitProblemsFound;
+            }
+            packed = archive.ReadInfo(dist);
+            log.WriteLine($"Packed {archive.Name} (SHA-256 {archive.Sha256}).");
+        }
+        var factorio = ChooseFactorio(cmd, context, log,
+            installMissing: cmd.Has("--install") ? branch => InstallBranch(branch, log, runner, http) : null, packed: packed);
+
+        PreparedProfile prepared;
+        if (archive is not null)
+        {
+            var plan = new LaunchPlan(context, packed!, context.ModsSourceDirectory is { } source ? [source] : [],
+                factorio, FactorioInstallations.DetectVersion(factorio));
+            profileConfig = plan.Select(new LaunchSelection(name, [], "profile"), false);
+            var isolated = "cli-zip-" + name;
+            context.Config.Profiles[isolated] = profileConfig;
+            prepared = plan.Prepare(context, isolated, profileConfig, archive);
+        }
+        else
+        {
+            var validation = ModValidator.Validate(context.ModDirectory);
+            if (validation.HasErrors)
+            {
+                Reporting.PrintValidation(log, validation);
+                log.WriteLine("Smoke test not started: fix the validation errors first.");
+                return ExitProblemsFound;
+            }
+            prepared = ProfileBuilder.Prepare(context, name);
         }
 
-        var prepared = ProfileBuilder.Prepare(context, name);
         log.WriteLine($"Profile \"{prepared.Name}\": {string.Join(", ", prepared.EnabledMods)}");
         foreach (var warning in prepared.Warnings) log.WriteLine($"warning: {warning}");
 
-        var options = new SmokeOptions(
-            Ticks: cmd.GetInt("--ticks") ?? 600,
-            Seed: cmd.GetInt("--seed") ?? 1,
-            StepTimeout: TimeSpan.FromMinutes(cmd.GetInt("--timeout") ?? 5));
-
         log.WriteLine($"Running Factorio headless for {options.Ticks} ticks...");
-        var result = SmokeTest.Run(factorio, context, prepared, profileConfig, options, runner);
+        var result = archive is null
+            ? SmokeTest.Run(factorio, context, prepared, profileConfig, options, runner)
+            : SmokeTest.RunPacked(factorio, context, prepared, profileConfig, options, runner, archive, packed!.Name!);
 
         if (json)
         {
             output.WriteLine(JsonSerializer.Serialize(
-                new { result.Passed, result.FailureReason, result.Report.ErrorCount, result.Report.WarningCount, result.Report.Diagnostics },
+                new { result.Passed, result.FailureReason, result.Report.ErrorCount, result.Report.WarningCount, result.Report.Diagnostics,
+                    archive = archive?.Name, sha256 = archive?.Sha256 },
                 Reporting.Json));
         }
         else
@@ -773,13 +852,20 @@ public static class Program
 
     private static int Ui(CommandLine cmd, TextWriter output)
     {
+        var port = cmd.GetInt("--port") ?? 5757;
+        if (port > 65535) throw new FmsException("--port must be between 1 and 65535.");
         var context = LoadProject(cmd);
 
         // Factorio is optional here: when found, the game's own data (base, core, ...) can be browsed as well.
         string? factorio = null;
         var configured = context.Config.FactorioPath is { } p ? context.ResolvePath(p) : null;
-        if (cmd.Get("--factorio") is { } explicitPath)
+        var explicitPath = cmd.Get("--factorio");
+        if (explicitPath is not null)
+        {
             factorio = FactorioLocator.Locate(explicitPath, configured);
+            if (FactorioInstallations.CheckExecutable(factorio, out _) is { } problem)
+                throw new FmsException($"--factorio: {problem}");
+        }
         else
         {
             // Any installation will do for browsing the game data: the newest one.
@@ -791,7 +877,7 @@ public static class Program
         var workspace = cmd.Get("--workspace") is { } ws ? Path.GetFullPath(ws) : context.WorkspaceDirectory;
         // Set when started by a double click: the folder next to the program becomes the workspace right away.
         if (cmd.Has("--create-workspace")) Directory.CreateDirectory(workspace);
-        var options = new UiOptions(cmd.GetInt("--port") ?? 5757, extra, factorio, workspace);
+        var options = new UiOptions(port, extra, factorio, workspace) { ExplicitFactorio = explicitPath is not null };
 
         using var cancel = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancel.Cancel(); };
@@ -812,12 +898,15 @@ public static class Program
     }
 
     private const string HelpText = """
-        fmstudio - toolkit for Factorio mod developers
+        fmstudio - create, validate, package and test Factorio mods
 
         Usage: fmstudio <command> [arguments] [options]
+               fmstudio --help | --version
 
         Commands:
-          init                   Create fmstudio.json in the project folder
+          init [--ci]            Create fmstudio.json; --ci also creates .github/workflows/fmstudio.yml
+          bump patch|minor|major Update info.json and changelog.txt together [--dry-run] [--json]
+                                 [--notes TEXT] [--date YYYY-MM-DD] [--category Changes|Features|Bugfixes|Balancing|Graphics|Optimizations]
           new <name>             Create a mod from a template (empty, item-recipe, entity, runtime-script)
                                  [--template <id>] [--title T] [--author A] [--description D] [--factorio-version <MAJOR.MINOR, default 2.0>]
                                  [--content block,block: building blocks to add right away (Factorio 2.0+)]
@@ -833,13 +922,14 @@ public static class Program
                                  --game: the full game instead (needs a factorio.com account that owns Factorio:
                                  FACTORIO_USERNAME + FACTORIO_TOKEN, the one saved in the studio, or the game's own)
           factorio remove <v>    Delete a release installed with `factorio install`   [--game]
-          validate [mod-dir]     Check info.json, changelog, thumbnail and file references
+          validate [mod-dir]     Check metadata, Lua references, assets and translations  [--json]
           pack                   Validate and build NAME_VERSION.zip   [--out dir] [--force]
           prepare [profile]      Build the isolated mods folder for a profile
           run [profile]          Prepare a profile and start Factorio with it
                                  [--try: a test map with the mod's items in the inventory (2.0+)]
           log <file>             Summarize errors/warnings from a Factorio log  [--json] [--verbose]
           smoke [profile]        Headless test: load the mods, simulate ticks, fail on log errors
+                                 [--pack: build and test the ZIP in dist/ in an isolated profile]
                                  [--ticks N] [--seed N] [--timeout MINUTES] [--json]
                                  [--install: no matching Factorio? download the headless server first (Linux)]
           update                 Install the newest version from GitHub (a copy from a release archive updates itself;
@@ -852,10 +942,11 @@ public static class Program
 
         Common options:
           --project, -p <dir>    Project folder (default: current directory)
-          --factorio <path>      Factorio executable or install folder for run/smoke. Without it, the installation whose version
+          --factorio <path>      Executable or install folder for run/smoke, or an installation for this UI session.
+                                 Without it, the installation whose version
                                  matches the mod's factorio_version is chosen automatically from FACTORIO_PATH, "factorioPath" in
                                  fmstudio.json, those added in the UI and the usual folders (see `fmstudio factorio`)
 
-        Exit codes: 0 ok, 1 problems found, 2 usage or configuration error.
+        Exit codes: 0 ok, 1 problems found, 2 usage or configuration error. Run returns the game's exit code.
         """;
 }

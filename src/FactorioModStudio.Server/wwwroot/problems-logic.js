@@ -42,6 +42,14 @@ export function filterIssues(issues, { text = '', hidden = new Set() } = {}) {
   return (issues ?? []).filter((issue) => issue && !hidden.has(issue.severity) && issueMatches(issue, text));
 }
 
+// Menu actions use exact identifiers. A text search can further narrow that selection.
+// Count before applying severity toggles, so users can see what switching a level back on would add.
+export function problemResults(issues, { text, scope, hidden = new Set() }) {
+  const matches = filterIssues(issues, { text }).filter(issue =>
+    (!scope?.file || issue.file === scope.file) && (!scope?.code || issue.code === scope.code));
+  return { counts: countBySeverity(matches), shown: matches.filter(issue => !hidden.has(issue.severity)) };
+}
+
 /**
  * Groups for the view: by rule (code), by file ('' = issues that name no file) or one flat group ('list').
  * Each group is { key, severity (the worst in it), items (sorted) }; groups are ordered worst severity first, then by key

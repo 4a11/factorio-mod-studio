@@ -12,7 +12,7 @@ namespace FactorioModStudio.Tests;
 /// <summary>
 /// Black-box tests of the Build &amp; Run job API (validate / pack / smoke / run), written from the contract only.
 /// A fake Factorio (a shell script inside the temp project) is driven through a <c>mode</c> file next to it.
-/// Tests that need the fake (or /proc) are skipped on Windows.
+/// Tests that need the shell script (or /proc) are skipped on Windows. Windows cancellation tests use a local process pair.
 /// </summary>
 public class BuildJobsApiTests
 {
@@ -25,7 +25,8 @@ public class BuildJobsApiTests
         MODE="$(cat "$D/mode" 2>/dev/null || echo ok)"
         prev=""
         for a in "$@"; do
-          if [ "$prev" = "--create" ]; then : > "$a"; fi
+          if [ "$prev" = "--create" ] && [ "$MODE" != "nosave" ]; then echo save > "$a"; fi
+          if [ "$prev" = "--benchmark-ticks" ]; then echo "  Performed $a updates in 1.0 ms"; fi
           prev="$a"
         done
         case "$MODE" in
@@ -139,7 +140,8 @@ public class BuildJobsApiTests
             if (thumbnail) Fixtures.WritePngHeader(root.Combine(folder, "thumbnail.png"), 144, 144);
         }
 
-        public static async Task<Env> Create(string? factorioPath = "fake-factorio.sh", Action<Env>? seed = null, ProjectConfig? config = null)
+        public static async Task<Env> Create(string? factorioPath = "fake-factorio.sh", Action<Env>? seed = null, ProjectConfig? config = null,
+            ICancellableProcessRunner? runner = null, HttpClient? portal = null, FileManagerLauncher? manager = null)
         {
             Environment.SetEnvironmentVariable("FACTORIO_PATH", null);
             var env = new Env();
@@ -163,7 +165,8 @@ public class BuildJobsApiTests
             cfg.FactorioPath = factorioPath;
             env.Ui = await UiServer.StartAsync(
                 new ProjectContext(env.Project.Path, cfg, configFileExists: false),
-                new UiOptions(Port: 0, ExtraModFolders: new[] { env.Installed.Path }, WorkspaceDirectory: env.Workspace.Path));
+                new UiOptions(Port: 0, ExtraModFolders: new[] { env.Installed.Path }, WorkspaceDirectory: env.Workspace.Path, FileManager: manager)
+                    { Desktop = manager is not null, JobRunner = runner, HistoryRoot = env.Project.Combine(".fmstudio-test-history"), PortalClient = portal });
             env.Http = Client(env.Ui);
             env.Http.Timeout = TimeSpan.FromSeconds(60);
             return env;
@@ -571,6 +574,9 @@ public class BuildJobsApiTests
         Assert.True(File.Exists(env.Project.Combine("dist", name)));
         using var dl = await env.Http.GetAsync(job.Result.GetProperty("downloadUrl").GetString());
         Assert.Equal(HttpStatusCode.OK, dl.StatusCode);
+        var flawed = await ModId(env.Http, "flawed");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity,
+            (await Start(env.Http, flawed, new { kind = "smoke", packId = job.Id })).Status);
     }
 
     [Fact]
@@ -675,6 +681,18 @@ public class BuildJobsApiTests
         var ns = job.Lines.Select(l => l.N).ToList();
         Assert.Equal(1, ns.First());
         for (var i = 1; i < ns.Count; i++) Assert.True(ns[i] > ns[i - 1]);
+    }
+
+    [Fact]
+    public async Task Smoke_MissingGeneratedSaveFailsBeforeBenchmark()
+    {
+        if (Unsupported) return;
+        using var env = await Env.Create();
+        env.Mode("nosave");
+        var job = await RunToEnd(env, "alpha", new { kind = "smoke" });
+        Assert.Equal("failed", job.State);
+        Assert.False(job.Result.GetProperty("passed").GetBoolean());
+        Assert.DoesNotContain("--benchmark", env.Calls);
     }
 
     [Fact]
@@ -808,6 +826,420 @@ public class BuildJobsApiTests
         Assert.Contains(job.Lines, l => l.Text.Contains("Game output: 1 error(s)"));
     }
 
+    private sealed class LaunchRunner : ICancellableProcessRunner
+    {
+        public bool ConfirmMod;
+        public readonly List<string[]> Calls = new();
+        public ProcessResult Run(string executable, IReadOnlyList<string> arguments, TimeSpan timeout, Action<string>? onLine = null)
+            => throw new InvalidOperationException();
+
+        public ProcessResult Run(string executable, IReadOnlyList<string> arguments, TimeSpan timeout,
+            Action<string>? onLine, CancellationToken cancellationToken)
+        {
+            Calls.Add(arguments.ToArray());
+            var result = FakeRunner.SuccessfulStep(arguments);
+            return ConfirmMod || arguments.Contains("--create")
+                ? result with { Lines = [.. result.Lines, "   0.077 Checksum of alpha: 12345"] }
+                : result;
+        }
+    }
+
+    [Fact]
+    public async Task Recovery_RequiresDurableStorageAndBlocksStaleTestsAndConcurrentChanges()
+    {
+        var handler = new PortalUploadTests.Portal("lost", "alpha");
+        using var client = new HttpClient(handler);
+        using var env = await Env.Create(runner: new LaunchRunner { ConfirmMod = true }, portal: client);
+        var pack = await RunToEnd(env, "alpha", new { kind = "pack" });
+        var smoke = await RunToEnd(env, "alpha", new { kind = "smoke", packId = pack.Id });
+        var mod = await ModId(env.Http, "alpha");
+        var root = "/api/mods/" + mod + "/upload";
+        Task<Resp> Call(string suffix, object data) => Send(env.Http, HttpMethod.Post, root + suffix, JsonSerializer.Serialize(data));
+        var sha256 = (await Call("/preview", new { packId = pack.Id })).Str("sha256");
+        Task<Resp> Upload() => Call("", new { smokeId = smoke.Id, sha256, packId = pack.Id, simulated = false, key = "private-test-key" });
+        var history = new BuildHistory(env.Project.Combine(".fmstudio-test-history"), env.Project.Path);
+        var folder = history.Folder(mod);
+        var journal = new UploadRecovery(folder, false);
+        var invalid = Directory.CreateDirectory(Path.Combine(folder, "upload.pending"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Upload()).Status);
+        Assert.Equal(0, handler.Count);
+        invalid.Delete();
+        Assert.Equal("uncertain", (await Upload()).Str("outcome"));
+        var id = (await Call("/recovery", new { action = "status" })).Id;
+        var discard = new { action = "discard", id, simulated = false };
+        using (var lease = journal.TryAcquire())
+        {
+            Assert.NotNull(lease);
+            Assert.Equal(HttpStatusCode.Conflict, (await Call("/recovery", discard)).Status);
+        }
+        Assert.Null(new UploadRecovery(folder, true).Read());
+        await RunToEnd(env, "alpha", new { kind = "smoke", packId = pack.Id });
+        handler.Next = "ok";
+        var retry = await Call("/recovery", new { action = "retry", id, create = false, simulated = false, sha256, key = "private-test-key" });
+        Assert.Equal("untested", retry.Str("integrity"));
+        Assert.Equal(1, handler.Files);
+        var original = File.ReadAllBytes(env.Project.Combine("dist", "alpha_1.2.3.zip"));
+        Assert.Equal(HttpStatusCode.OK, (await Call("/recovery", discard)).Status);
+        Assert.Null(journal.Read());
+        Assert.Equal(original, File.ReadAllBytes(env.Project.Combine("dist", "alpha_1.2.3.zip")));
+        Assert.Contains("uncertain", await env.Http.GetStringAsync("/api/mods/" + mod + "/history"));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Recovery_AfterRestartChecksBeforeRetrying(bool create, bool published)
+    {
+        var handler = new PortalUploadTests.Portal("lost", "alpha", create);
+        using var client = new HttpClient(handler);
+        using var env = await Env.Create(runner: new LaunchRunner { ConfirmMod = true }, portal: client);
+        var pack = await RunToEnd(env, "alpha", new { kind = "pack" });
+        var smoke = await RunToEnd(env, "alpha", new { kind = "smoke", packId = pack.Id });
+        var root = "/api/mods/" + await ModId(env.Http, "alpha");
+        var preview = await Send(env.Http, HttpMethod.Post, root + "/upload/preview", JsonSerializer.Serialize(new { packId = pack.Id }));
+        var sha256 = preview.Str("sha256");
+        var body = JsonSerializer.Serialize(new { smokeId = smoke.Id, sha256, packId = pack.Id, simulated = false, key = "private-test-key",
+            createMod = create ? "alpha" : null, listing = create ? new PortalListing("## Описание", "content") : null });
+        Task<Resp> Upload() => Send(env.Http, HttpMethod.Post, root + (create ? "/publish" : "/upload"), body);
+        var history = env.Project.Combine(".fmstudio-test-history");
+        string Journal() => Assert.Single(Directory.GetFiles(history, "*.pending", SearchOption.AllDirectories));
+        handler.OnInit = () => Assert.DoesNotContain("private-test-key", File.ReadAllText(Journal()));
+        var zip = env.Project.Combine("dist", "alpha_1.2.3.zip");
+        var original = File.ReadAllBytes(zip);
+        var changelog = File.ReadAllText(env.Workspace.Combine("alpha", "changelog.txt"));
+        var info = File.ReadAllText(env.Workspace.Combine("alpha", "info.json"));
+        Assert.Equal("uncertain", (await Upload()).Str("outcome"));
+        Assert.DoesNotContain("signature", File.ReadAllText(Journal()));
+        Assert.Equal(1, handler.Files);
+
+        env.Http.Dispose();
+        await env.Ui.DisposeAsync();
+        env.Ui = await UiServer.StartAsync(new ProjectContext(env.Project.Path, new ProjectConfig(), false),
+            new UiOptions(Port: 0, WorkspaceDirectory: env.Workspace.Path) { HistoryRoot = history, PortalClient = client });
+        env.Http = Client(env.Ui);
+        var route = root + "/upload/recovery";
+        Task<Resp> Call(object data) => Send(env.Http, HttpMethod.Post, route, JsonSerializer.Serialize(data));
+        var pending = await Call(new { action = "status" });
+        Assert.True(pending.Json.GetProperty("pending").GetBoolean());
+        Assert.Equal(sha256, pending.Str("sha256"));
+        Assert.Equal("pending", (await Upload()).Str("error"));
+        var id = pending.Id;
+        Assert.Equal(3, handler.Count);
+        Assert.Equal(HttpStatusCode.Conflict, (await Call(new { action = "discard", id = "other", simulated = false })).Status);
+        using var anonymous = Client(env.Ui, false);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(anonymous, HttpMethod.Post, route, "{}")).Status);
+        Task<Resp> Check() => Call(new { action = "check", id, simulated = false });
+        Task<Resp> Retry() => Call(new { action = "retry", id, sha256, create, simulated = false, key = "private-test-key" });
+        handler.Next = "offline";
+        Assert.Equal("unknown", (await Retry()).State);
+        handler.Next = "published";
+        Assert.Equal("present", (await Check()).State);
+        handler.ReleaseHash = new string('1', 40);
+        Assert.Equal("different", (await Retry()).State);
+        Assert.Equal(1, handler.Files);
+        handler.Next = "ok";
+        File.Delete(zip);
+        Assert.Equal("missing", (await Retry()).Str("integrity"));
+        File.WriteAllText(zip, "replaced");
+        Assert.Equal("invalid", (await Retry()).Str("integrity"));
+        Assert.Equal(1, handler.Files);
+        if (published)
+        {
+            handler.Next = "published";
+            handler.ReleaseHash = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(original));
+            Assert.Equal("matched", (await Check()).State);
+            Assert.Equal(1, handler.Files);
+        }
+        else
+        {
+            File.WriteAllBytes(zip, original);
+            File.AppendAllText(env.Workspace.Combine("alpha", "data.lua"), "-- new edit");
+            var check = await Check();
+            Assert.True(check.Json.GetProperty("changed").GetBoolean());
+            Assert.True(check.Json.GetProperty("canRetry").GetBoolean());
+            Assert.Equal(HttpStatusCode.Conflict, (await Call(new { action = "retry", id, create, sha256 = "bad",
+                key = "private-test-key", simulated = false })).Status);
+            Assert.Equal("confirmed", (await Retry()).Str("outcome"));
+            Assert.Equal(original, handler.Received);
+            Assert.Equal(2, handler.Files);
+            if (create) Assert.Equal("## Описание", handler.Fields["description"]);
+        }
+        Assert.False((await Call(new { action = "status" })).Json.GetProperty("pending").GetBoolean());
+        Assert.Equal(HttpStatusCode.Conflict, (await Retry()).Status);
+        Assert.Equal(changelog, File.ReadAllText(env.Workspace.Combine("alpha", "changelog.txt")));
+        Assert.Equal(info, File.ReadAllText(env.Workspace.Combine("alpha", "info.json")));
+        var log = await env.Http.GetStringAsync(root + "/history");
+        Assert.Contains("confirmed", log);
+        Assert.DoesNotContain("private-test-key", log);
+        Assert.DoesNotContain("signature", log);
+    }
+
+    [Fact]
+    public async Task UploadUpdate_RequiresSessionAndLatestTestForThisArchive()
+    {
+        var handler = new PortalUploadTests.Portal("ok", "alpha");
+        using var client = new HttpClient(handler);
+        using var env = await Env.Create(runner: new LaunchRunner { ConfirmMod = true }, portal: client);
+        var pack = await RunToEnd(env, "alpha", new { kind = "pack" });
+        var route = "/api/mods/" + await ModId(env.Http, "alpha") + "/upload";
+        var input = JsonSerializer.Serialize(new { packId = pack.Id });
+        using var anonymous = Client(env.Ui, false);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(anonymous, HttpMethod.Post, route, input)).Status);
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(env.Http, HttpMethod.Post, route + "/preview", input)).Status);
+        var run = await RunToEnd(env, "alpha", new { kind = "smoke", packId = pack.Id });
+        var draft = await Send(env.Http, HttpMethod.Post, route + "/preview", input);
+        Assert.Equal(HttpStatusCode.OK, draft.Status);
+        var hash = JsonDocument.Parse(draft.Raw).RootElement.GetProperty("sha256").GetString();
+        Task<Resp> Upload(string smokeId, string? sha256) => Send(env.Http, HttpMethod.Post, route,
+            JsonSerializer.Serialize(new { smokeId, sha256, packId = pack.Id, simulated = false, key = "private-test-key" }));
+        Assert.Equal(HttpStatusCode.Conflict, (await Upload(run.Id, "wrong")).Status);
+        var newer = await RunToEnd(env, "alpha", new { kind = "smoke", packId = pack.Id });
+        Assert.Equal(HttpStatusCode.Conflict, (await Upload(run.Id, hash)).Status);
+        Assert.Equal(0, handler.Count);
+        var result = await Upload(newer.Id, hash);
+        Assert.Contains("confirmed", result.Raw);
+        Assert.DoesNotContain("private-test-key", result.Raw);
+        Assert.Equal(File.ReadAllBytes(env.Project.Combine("dist", "alpha_1.2.3.zip")), handler.Received);
+        Assert.Equal(HttpStatusCode.Conflict, (await Upload(newer.Id, hash)).Status);
+        Assert.Equal(3, handler.Count);
+        var history = await env.Http.GetStringAsync(route.Replace("/upload", "/history"));
+        Assert.Contains("confirmed", history);
+        Assert.DoesNotContain("private-test-key", history);
+        Assert.DoesNotContain("signature", history);
+    }
+
+    [Fact]
+    public async Task UploadUpdate_CreateRequiresExplicitNameAndDoesNotExposePrivateFields()
+    {
+        var handler = new PortalUploadTests.Portal("ok", "alpha", publish: true);
+        using var client = new HttpClient(handler);
+        using var env = await Env.Create(runner: new LaunchRunner { ConfirmMod = true }, portal: client);
+        var pack = await RunToEnd(env, "alpha", new { kind = "pack" });
+        var route = "/api/mods/" + await ModId(env.Http, "alpha");
+        using var anonymous = Client(env.Ui, false);
+        var smokeId = "";
+        var sha256 = "";
+        string Body(string name = "alpha", string? sourceUrl = null, bool simulated = false) =>
+            JsonSerializer.Serialize(new { packId = pack.Id, smokeId, sha256, simulated, key = "private-test-key",
+                createMod = name, listing = new { sourceUrl, description = "Private draft" } });
+        Task<Resp> Publish(string body) => Send(env.Http, HttpMethod.Post, route + "/publish", body);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(anonymous, HttpMethod.Post, route + "/publish", Body())).Status);
+        Assert.Equal(HttpStatusCode.Conflict, (await Publish(Body())).Status);
+        smokeId = (await RunToEnd(env, "alpha", new { kind = "smoke", packId = pack.Id })).Id;
+        var preview = await Send(env.Http, HttpMethod.Post, route + "/upload/preview", JsonSerializer.Serialize(new { packId = pack.Id }));
+        Assert.Equal(HttpStatusCode.Conflict, (await Publish(Body())).Status);
+        sha256 = JsonDocument.Parse(preview.Raw).RootElement.GetProperty("sha256").GetString()!;
+        Assert.Equal(HttpStatusCode.Conflict, (await Publish(Body("different"))).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Publish(Body(sourceUrl: "javascript:alert(1)"))).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Publish(Body(simulated: true))).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(env.Http, HttpMethod.Post, route + "/upload", Body())).Status);
+        Assert.Equal(0, handler.Count);
+        Assert.Contains("confirmed", (await Publish(Body())).Raw);
+        Assert.Equal(HttpStatusCode.Conflict, (await Publish(Body())).Status);
+        Assert.Equal(3, handler.Count);
+        var history = await env.Http.GetStringAsync(route + "/history");
+        Assert.Contains("publish", history);
+        Assert.DoesNotContain("private-test-key", history);
+        Assert.DoesNotContain("Private draft", history);
+    }
+
+    [Fact]
+    public async Task ArchiveZip_RevealUsesVerifiedPackAndNeverAClientPath()
+    {
+        var calls = new List<(string Exe, string[] Args)>();
+        using var env = await Env.Create(manager: (exe, args) => calls.Add((exe, args.ToArray())));
+        var alpha = await ModId(env.Http, "alpha");
+        var beta = await ModId(env.Http, "beta");
+        var pack = await RunToEnd(env, "alpha", new { kind = "pack" });
+        var path = env.Project.Combine("dist", "alpha_1.2.3.zip");
+        string Url(string id) => $"/api/mods/{id}/archive/reveal?packId={pack.Id}&path=other.zip";
+        Task<Resp> Reveal(string id) => Send(env.Http, HttpMethod.Post, Url(id));
+        using var untrusted = Client(env.Ui, token: false);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(untrusted, HttpMethod.Post, Url(alpha))).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await Reveal(beta)).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await Reveal(await ModId(env.Http, "ro-mod"))).Status);
+        Assert.Empty(calls);
+        Assert.Equal(HttpStatusCode.NoContent, (await Reveal(alpha)).Status);
+        var call = Assert.Single(calls);
+        Assert.Equal(OperatingSystem.IsWindows() ? "explorer.exe" : OperatingSystem.IsMacOS() ? "open" : "xdg-open", call.Exe);
+        Assert.Equal(OperatingSystem.IsWindows() ? new[] { "/select,", path } :
+            OperatingSystem.IsMacOS() ? new[] { "-R", path } : new[] { Path.GetDirectoryName(path)! }, call.Args);
+        File.AppendAllText(path, "changed");
+        Assert.Equal(HttpStatusCode.Conflict, (await Reveal(alpha)).Status);
+        File.Delete(path);
+        Assert.Equal(HttpStatusCode.NotFound, (await Reveal(alpha)).Status);
+        Assert.Single(calls);
+    }
+
+    [Fact]
+    public async Task ArchiveZip_RevealReportsLauncherErrorsAndIsNotExposedByBrowserHost()
+    {
+        using var env = await Env.Create(manager: (_, _) => throw new IOException("launcher unavailable"));
+        var pack = await RunToEnd(env, "alpha", new { kind = "pack" });
+        var url = $"/api/mods/{await ModId(env.Http, "alpha")}/archive/reveal?packId={pack.Id}";
+        Assert.Equal(HttpStatusCode.InternalServerError, (await Send(env.Http, HttpMethod.Post, url)).Status);
+        using var browser = await Env.Create();
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(browser.Http, HttpMethod.Post, url)).Status);
+        Assert.Contains("name=\"fms-archive-manager\" content=\"\"", await browser.Http.GetStringAsync("/"));
+    }
+
+    [Fact]
+    public async Task ArchiveZip_UsesPackBytesAndNeedsConfirmationDuringBenchmark()
+    {
+        var runner = new LaunchRunner();
+        using var env = await Env.Create(runner: runner);
+        var id = await ModId(env.Http, "alpha");
+        var zip = env.Project.Combine("dist", "alpha_1.2.3.zip");
+        var url = $"/api/mods/{id}/archive";
+        async Task<JsonElement> Status() => JsonDocument.Parse(await env.Http.GetStringAsync(url)).RootElement;
+        Assert.False((await Status()).GetProperty("exists").GetBoolean());
+        var pack = await RunToEnd(env, "alpha", new { kind = "pack" });
+        var request = new { kind = "smoke", packId = pack.Id };
+        var original = File.ReadAllBytes(zip);
+        var download = pack.Result.GetProperty("downloadUrl").GetString() + "?sha256=" + (await Status()).GetProperty("sha256").GetString();
+        Assert.Equal(original, await env.Http.GetByteArrayAsync(download));
+        Assert.False((await Status()).GetProperty("changed").GetBoolean());
+        env.Workspace.Write("alpha/data.lua", "error('new source')\n");
+        Assert.True((await Status()).GetProperty("changed").GetBoolean());
+        Assert.Equal("failed", (await RunToEnd(env, "alpha", request)).State);
+        Assert.Equal("failed", (await Status()).GetProperty("state").GetString());
+        runner.ConfirmMod = true;
+        var test = await RunToEnd(env, "alpha", request);
+        Assert.Equal("succeeded", test.State);
+        var args = runner.Calls.Last();
+        var mods = args[Array.IndexOf(args, "--mod-directory") + 1];
+        Assert.False(Directory.Exists(Path.Combine(mods, "alpha_1.2.3")));
+        Assert.Equal(original, File.ReadAllBytes(Path.Combine(mods, "alpha_1.2.3.zip")));
+        Assert.Equal("succeeded", (await Status()).GetProperty("state").GetString());
+        var history = JsonDocument.Parse(await env.Http.GetStringAsync($"/api/mods/{id}/history")).RootElement;
+        Assert.Equal(pack.Id, history.GetProperty("entries")[0].GetProperty("packId").GetString());
+        Assert.Equal((await Status()).GetProperty("sha256").GetString(),
+            history.GetProperty("entries")[0].GetProperty("archive").GetProperty("sha256").GetString());
+        var calls = runner.Calls.Count;
+        File.AppendAllText(zip, "substitute");
+        using var rejected = await env.Http.GetAsync(download);
+        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        Assert.Equal("invalid", (await Status()).GetProperty("integrity").GetString());
+        Assert.Equal("failed", (await RunToEnd(env, "alpha", request)).State);
+        File.Delete(zip);
+        Assert.Equal("missing", (await Status()).GetProperty("integrity").GetString());
+        Assert.Equal("failed", (await RunToEnd(env, "alpha", request)).State);
+        Assert.Equal(calls, runner.Calls.Count);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Start(env.Http, id, new { kind = "smoke", packId = "../x" })).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await Start(env.Http, await ModId(env.Http, "beta"), request)).Status);
+    }
+
+    [Theory]
+    [InlineData("run")]
+    [InlineData("try")]
+    [InlineData("smoke")]
+    public async Task LaunchSelection_IsolatedGameReceivesOnlyCopies(string kind)
+    {
+        var runner = new LaunchRunner();
+        var project = new ProjectConfig();
+        project.Profiles["lab"] = new ProfileConfig { Mods = { "beta" } };
+        using var env = await Env.Create(config: project, runner: runner);
+        var save = env.Project.Combine("saves", "map.zip");
+        Directory.CreateDirectory(Path.GetDirectoryName(save)!);
+        using (var zip = ZipFile.Open(save, ZipArchiveMode.Create))
+        using (var writer = new StreamWriter(zip.CreateEntry("map/level.dat0").Open())) writer.Write("test");
+        var before = File.ReadAllBytes(save);
+        var id = await ModId(env.Http, "alpha");
+        var url = $"/api/mods/{id}/launch";
+        var preview = await Send(env.Http, HttpMethod.Post, url, JsonSerializer.Serialize(new
+            { kind, launch = new { profile = "lab", mods = new[] { "zipmod" }, save = "none" } }));
+        Assert.Equal(HttpStatusCode.OK, preview.Status);
+        using var json = JsonDocument.Parse(preview.Raw);
+        Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("issue").ValueKind);
+        var key = json.RootElement.GetProperty("saves")[0].GetProperty("id").GetString();
+        Assert.False(Directory.Exists(env.Project.Combine(".fmstudio", "profiles")));
+        var job = await RunToEnd(env, "alpha", new { kind, launch = new { profile = "lab", mods = new[] { "zipmod" }, save = key } });
+        Assert.Equal("succeeded", job.State);
+        var args = Assert.Single(runner.Calls);
+        var mods = args[Array.IndexOf(args, "--mod-directory") + 1];
+        var folder = Path.GetDirectoryName(mods)!;
+        Assert.StartsWith(env.Project.Combine(".fmstudio", "profiles", "ui-alpha-2.0-"), folder);
+        Assert.Contains("beta", File.ReadAllText(Path.Combine(mods, "mod-list.json")));
+        Assert.True(File.Exists(Path.Combine(mods, "zipmod_1.0.0.zip")));
+        Assert.Contains("--config", args);
+        var config = args[Array.IndexOf(args, "--config") + 1];
+        Assert.StartsWith(folder, config);
+        Assert.Contains("write-data=" + folder, File.ReadAllText(config));
+        Assert.DoesNotContain(save, args);
+        if (kind == "try")
+        {
+            Assert.Contains("--load-scenario", args);
+            Assert.DoesNotContain("--load-game", args);
+        }
+        else
+        {
+            var flag = kind == "run" ? "--load-game" : "--benchmark";
+            Assert.Contains(flag, args);
+            var copy = args[Array.IndexOf(args, flag) + 1];
+            Assert.StartsWith(folder, copy);
+            Assert.Equal(before, File.ReadAllBytes(copy));
+            File.WriteAllText(copy, "changed by the game");
+        }
+        Assert.Equal(before, File.ReadAllBytes(save));
+        Assert.Equal(new[] { "beta" }, project.Profiles["lab"].Mods);
+    }
+
+    [Fact]
+    public async Task LaunchSelection_RejectsUnsafeInputAndRechecksDependencies()
+    {
+        var runner = new LaunchRunner();
+        using var env = await Env.Create(runner: runner);
+        var id = await ModId(env.Http, "alpha");
+        var route = $"/api/mods/{id}/launch";
+        var body = new { kind = "run", launch = new { profile = "default", mods = new[] { "zipmod" }, save = "none" } };
+        using var anonymous = Client(env.Ui, false);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(anonymous, HttpMethod.Post, route, JsonSerializer.Serialize(body))).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Start(env.Http, id,
+            new { kind = "run", launch = new { profile = "default", mods = Array.Empty<string>(), save = "../other.zip" } })).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Start(env.Http, id,
+            new { kind = "run", launch = new { profile = "default", mods = Array.Empty<string>(), save = "none", args = "--config" } })).Status);
+        Assert.Equal(HttpStatusCode.OK, (await Send(env.Http, HttpMethod.Post, route, JsonSerializer.Serialize(body))).Status);
+        File.Delete(env.Installed.Combine("zipmod_1.0.0.zip"));
+        Assert.Equal("failed", (await RunToEnd(env, "alpha", body)).State);
+        Assert.Empty(runner.Calls);
+    }
+
+    private sealed class ProfileLogRunner : ICancellableProcessRunner
+    {
+        public ProcessResult Run(string executable, IReadOnlyList<string> arguments, TimeSpan timeout, Action<string>? onLine = null)
+            => throw new InvalidOperationException("Expected a cancellable call.");
+
+        public ProcessResult Run(string executable, IReadOnlyList<string> arguments, TimeSpan timeout,
+            Action<string>? onLine, CancellationToken cancellationToken)
+        {
+            var root = Path.GetDirectoryName(executable)!;
+            var write = Directory.CreateDirectory(Path.Combine(root, "profile data")).FullName;
+            File.WriteAllText(Path.Combine(root, FactorioLog.FileName), "   0.1 Info Other.cpp:1: other game\n");
+            File.WriteAllText(Path.Combine(write, FactorioLog.FileName), "   0.3 Error Script.cpp:2: profile error\n");
+            string[] lines = [$"   0.001 Write data path: {write.Replace('\\', '/')} [135516/941044MB]"];
+            foreach (var line in lines) onLine?.Invoke(line);
+            return new ProcessResult(0, false, lines);
+        }
+    }
+
+    [Theory]
+    [InlineData("run")]
+    [InlineData("try")]
+    public async Task Run_UsesTheLogReportedByThisGame_EvenWhenTheDefaultLogIsFresh(string kind)
+    {
+        var cfg = new ProjectConfig();
+        cfg.Profiles["default"] = new ProfileConfig { Args = { "--config", "custom.ini" } };
+        using var env = await Env.Create(config: cfg, runner: new ProfileLogRunner(),
+            seed: e => e.Project.Write("config-path.cfg", "use-system-read-write-data-directories=false"));
+        var job = await RunToEnd(env, "alpha", new { kind });
+        Assert.Equal("succeeded", job.State);
+        Assert.Equal(env.Project.Combine("profile data", FactorioLog.FileName), job.Result.GetProperty("logFile").GetString());
+        Assert.Equal(1, job.Result.GetProperty("errorCount").GetInt32());
+        Assert.Contains(job.Lines, l => l.Text.Contains("profile error"));
+    }
+
     // ------------------------------------------------------------------ busy rules
 
     [Fact]
@@ -896,6 +1328,150 @@ public class BuildJobsApiTests
     }
 
     // ------------------------------------------------------------------ cancel
+
+    private sealed class DelayedStop(bool fail = false) : ICancellableProcessRunner
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Stopping { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ProcessResult Run(string executable, IReadOnlyList<string> arguments, TimeSpan timeout, Action<string>? onLine = null)
+            => throw new InvalidOperationException("Expected a cancellable call.");
+
+        public ProcessResult Run(string executable, IReadOnlyList<string> arguments, TimeSpan timeout,
+            Action<string>? onLine, CancellationToken cancellationToken)
+        {
+            Started.TrySetResult();
+            if (!cancellationToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+            Stopping.TrySetResult();
+            if (!Release.Task.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException();
+            if (fail) throw new FmsException("Runner could not confirm a clean stop.");
+            return new ProcessResult(-1, false, [], Cancelled: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("run")]
+    [InlineData("smoke")]
+    public async Task Cancel_DoesNotPublishCompletionWhileRunnerIsStopping(string kind)
+    {
+        var runner = new DelayedStop();
+        using var env = await Env.Create(runner: runner);
+        var job = await Start202(env, "alpha", new { kind });
+        await runner.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var cancel = Cancel(env.Http, job.Id);
+        try
+        {
+            await runner.Stopping.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var stopping = await Get(env.Http, $"/api/jobs/{job.Id}");
+            Assert.Equal("running", stopping.State);
+            Assert.Equal(JsonValueKind.Null, stopping.Json.GetProperty("finishedAt").ValueKind);
+            Assert.False(cancel.IsCompleted);
+            Assert.Equal(HttpStatusCode.Conflict, (await Cancel(env.Http, job.Id)).Status);
+            Assert.Equal(HttpStatusCode.Conflict, (await Start(env.Http, await ModId(env.Http, "alpha"), new { kind })).Status);
+        }
+        finally { runner.Release.TrySetResult(); }
+        var stopped = await cancel;
+        Assert.Equal(HttpStatusCode.OK, stopped.Status);
+        Assert.Equal("cancelled", stopped.State);
+        Assert.NotNull(stopped.Str("finishedAt"));
+        Assert.Equal("succeeded", (await RunToEnd(env, "alpha", new { kind = "validate" })).State);
+    }
+
+    [Fact]
+    public async Task Cancel_TimeoutKeepsJobRunningAndProfileBusyUntilConfirmed()
+    {
+        var runner = new DelayedStop();
+        using var env = await Env.Create(runner: runner);
+        var job = await Start202(env, "alpha", new { kind = "smoke" });
+        await runner.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        try
+        {
+            var response = await Cancel(env.Http, job.Id);
+            Assert.Equal(HttpStatusCode.GatewayTimeout, response.Status);
+            Assert.Equal("running", response.Json.GetProperty("job").GetProperty("state").GetString());
+            var active = await Get(env.Http, $"/api/jobs/{job.Id}");
+            Assert.Equal(JsonValueKind.Null, active.Json.GetProperty("finishedAt").ValueKind);
+            Assert.Equal(HttpStatusCode.Conflict, (await Start(env.Http, await ModId(env.Http, "beta"), new { kind = "run" })).Status);
+        }
+        finally { runner.Release.TrySetResult(); }
+        Assert.Equal("cancelled", (await WaitTerminal(env.Http, job.Id)).State);
+    }
+
+    [Fact]
+    public async Task Cancel_DoesNotHideRunnerFailure()
+    {
+        var runner = new DelayedStop(fail: true);
+        using var env = await Env.Create(runner: runner);
+        var job = await Start202(env, "alpha", new { kind = "run" });
+        await runner.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        runner.Release.SetResult();
+        Assert.Equal(HttpStatusCode.Conflict, (await Cancel(env.Http, job.Id)).Status);
+        var status = await Get(env.Http, $"/api/jobs/{job.Id}");
+        Assert.Equal("failed", status.State);
+        Assert.Contains("could not confirm", status.Str("error"));
+    }
+
+    private sealed class WindowsTree : ICancellableProcessRunner
+    {
+        public TaskCompletionSource<(int Parent, int Child)> Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Starts;
+
+        public ProcessResult Run(string executable, IReadOnlyList<string> arguments, TimeSpan timeout, Action<string>? onLine = null)
+            => throw new InvalidOperationException("Expected a cancellable call.");
+
+        public ProcessResult Run(string executable, IReadOnlyList<string> arguments, TimeSpan timeout,
+            Action<string>? onLine, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Starts);
+            var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+            const string script = """
+                $ErrorActionPreference = 'Stop'
+                $child = Start-Process -FilePath "$PSHOME\powershell.exe" -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile -NonInteractive -Command "Start-Sleep -Seconds 40"'
+                Write-Output "$PID $($child.Id)"
+                $child.WaitForExit()
+                """;
+            return new ProcessRunner().Run(shell, ["-NoProfile", "-NonInteractive", "-Command", script],
+                TimeSpan.FromSeconds(45), line =>
+                {
+                    if (line.Split(' ') is [var first, var second] && int.TryParse(first, out var parent) && int.TryParse(second, out var child))
+                        Ready.TrySetResult((parent, child));
+                    onLine?.Invoke(line);
+                }, cancellationToken);
+        }
+    }
+
+    [Theory]
+    [InlineData("smoke")]
+    [InlineData("run")]
+    [InlineData("try")]
+    public async Task Cancel_WindowsProcessTreeHasExitedBeforeResponse(string kind)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var runner = new WindowsTree();
+        using var env = await Env.Create(runner: runner);
+        var job = await Start202(env, "alpha", new { kind });
+        var pids = await runner.Ready.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        using var parent = Process.GetProcessById(pids.Parent);
+        using var child = Process.GetProcessById(pids.Child);
+        try
+        {
+            Assert.False(parent.HasExited);
+            Assert.False(child.HasExited);
+            var response = await Cancel(env.Http, job.Id);
+            Assert.Equal(HttpStatusCode.OK, response.Status);
+            Assert.Equal("cancelled", response.State);
+            Assert.True(parent.HasExited, $"Parent PID {parent.Id} still running");
+            Assert.True(child.HasExited, $"Child PID {child.Id} still running");
+            Assert.Equal(1, runner.Starts);
+            Assert.Equal(HttpStatusCode.Conflict, (await Cancel(env.Http, job.Id)).Status);
+        }
+        finally
+        {
+            if (!child.HasExited) child.Kill();
+            if (!parent.HasExited) parent.Kill();
+        }
+    }
 
     [Fact]
     public async Task Cancel_RunningSmoke_KillsProcessTree_AndStateIsCancelled()
@@ -1079,6 +1655,85 @@ public class BuildJobsApiTests
     }
 
     // ------------------------------------------------------------------ history
+
+    [Fact]
+    public async Task History_PersistsOutcomesWithoutLogsAcrossRestart()
+    {
+        using var root = Fixtures.ValidMod();
+        using var data = new TempDir();
+        var options = new UiOptions(Port: 0, ExtraModFolders: Array.Empty<string>()) { HistoryRoot = data.Path };
+        var context = ProjectContext.Load(root.Path);
+        string id;
+        await using (var first = await UiServer.StartAsync(context, options))
+        {
+            using var client = Client(first);
+            id = await ModId(client, "my-mod");
+            root.Write("data.lua", "local icon = \"__my-mod__/missing.png\"");
+            var failed = await Start(client, id, new { kind = "validate" });
+            Assert.Equal("failed", (await WaitTerminal(client, failed.Id)).State);
+            root.Write("info.json", Fixtures.ValidInfo.Replace("1.2.3", "1.2.4"));
+            root.Write("data.lua", "data:extend({})");
+            var ok = await Start(client, id, new { kind = "validate" });
+            Assert.Equal("succeeded", (await WaitTerminal(client, ok.Id)).State);
+        }
+        await using var second = await UiServer.StartAsync(context, options);
+        using var http = Client(second);
+        Assert.Empty(await List(http));
+        Assert.Equal(HttpStatusCode.NotFound, (await Get(http, "/api/mods/unknown/history")).Status);
+        var response = await Get(http, $"/api/mods/{id}/history");
+        Assert.Equal(HttpStatusCode.OK, response.Status);
+        using var doc = JsonDocument.Parse(response.Raw);
+        var entries = doc.RootElement.GetProperty("entries");
+        Assert.Equal(2, entries.GetArrayLength());
+        Assert.Equal("1.2.4", entries[0].GetProperty("modVersion").GetString());
+        Assert.Equal("validate", entries[0].GetProperty("kind").GetString());
+        Assert.Equal("succeeded", entries[0].GetProperty("state").GetString());
+        Assert.Equal(0, entries[0].GetProperty("errors").GetInt32());
+        Assert.Equal("failed", entries[1].GetProperty("state").GetString());
+        Assert.Equal("FMS030", entries[1].GetProperty("issues")[0].GetProperty("code").GetString());
+        Assert.False(entries[0].TryGetProperty("lines", out _));
+        Assert.False(Directory.Exists(root.Combine(".fmstudio")));
+    }
+
+    [Fact]
+    public void History_BoundedByModAndProject_SkipsCorruptionAndRedactsSecrets()
+    {
+        using var data = new TempDir();
+        var history = new BuildHistory(data.Path, "test");
+        for (var i = 0; i <= BuildHistory.Limit; i++)
+        {
+            var job = new BuildJob(i.ToString("x32"), "alpha", JobKind.Run);
+            job.AddLine("private console output");
+            var entry = job.Capture.Finish(job, JobState.Failed, "Authorization: Bearer private", null, job.StartedAt.AddSeconds(1));
+            history.Append("alpha", entry with { StartedAt = DateTime.UnixEpoch.AddSeconds(i) });
+        }
+        var files = Directory.GetFiles(data.Path, "*.json", SearchOption.AllDirectories);
+        Assert.Equal(BuildHistory.Limit, files.Length);
+        Assert.DoesNotContain("private", File.ReadAllText(files[0]));
+        var entries = history.Read("alpha").Entries;
+        Assert.Equal(BuildHistory.Limit, entries.Length);
+        Assert.Equal(1000, entries[0].DurationMs);
+        Assert.Null(entries[0].Errors);
+        Assert.Empty(history.Read("beta").Entries);
+        Assert.Empty(new BuildHistory(data.Path, "other").Read("alpha").Entries);
+        File.WriteAllText(files[0], "{");
+        var partial = history.Read("alpha");
+        Assert.True(partial.Incomplete);
+        Assert.Equal(BuildHistory.Limit - 1, partial.Entries.Length);
+    }
+
+    [Fact]
+    public void History_UnwritableStorageKeepsSessionOutcomeAndCancelledHasNoCounts()
+    {
+        using var data = new TempDir();
+        var history = new BuildHistory(data.Write("not-a-folder", "intact"), "test");
+        var job = new BuildJob(new string('a', 32), "alpha", JobKind.Smoke);
+        history.Append("alpha", job.Capture.Finish(job, JobState.Cancelled, null, null, DateTime.UtcNow));
+        var result = history.Read("alpha");
+        Assert.True(result.Incomplete);
+        Assert.Null(Assert.Single(result.Entries).Errors);
+        Assert.Equal("intact", File.ReadAllText(data.Combine("not-a-folder")));
+    }
 
     [Fact]
     public async Task History_KeepsTheTwentyMostRecent_NewestFirst_AndFilterByMod()

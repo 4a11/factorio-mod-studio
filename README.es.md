@@ -6,7 +6,7 @@
 juego, tradúcelo, empaqueta una versión limpia y pruébalo con un conjunto de mods aislado: en una ventana propia, desde la línea de
 comandos o en tu navegador. Todo funciona en tu equipo, junto a tu editor de código habitual.
 
-> **Versión temprana ([0.4.0](https://github.com/4a11/factorio-mod-studio/releases/tag/v0.4.0)).** La lógica está cubierta por pruebas; `smoke` está verificado con Factorio 1.1, 2.0 y 2.1 en Linux (CI), y `run` con 2.1
+> **Versión temprana ([0.5.0](CHANGELOG.md#050)).** La lógica está cubierta por pruebas; `smoke` está verificado con Factorio 1.1, 2.0 y 2.1 en Linux (CI), y `run` con 2.1
 > en Windows. macOS aún no se ha probado. Los comentarios y los informes de errores son muy bienvenidos.
 > La aplicación de escritorio funciona en Windows y Linux (probada en Fedora 45 con KDE Plasma); para macOS está compilada, pero aún no se ha probado.
 > Proyecto comunitario no oficial, sin relación con Wube Software. «Factorio» es una marca de Wube Software Ltd.
@@ -66,19 +66,20 @@ Dónde está el proyecto y qué viene después. Las versiones son objetivos, no 
 
 
 **0.5: flujo de publicación**
-- [ ] subir la versión y añadir la entrada del changelog en un solo paso (`fmstudio bump patch|minor|major`)
-- [ ] subida al portal de mods de Factorio (opcional, con tu propia clave de API)
-- [ ] un workflow de GitHub Actions listo (`fmstudio init --ci`): comprobar, empaquetar y hacer la prueba de humo en cada push
-- [ ] Compilación: elegir el perfil, mods adicionales y una partida guardada; un historial de ejecuciones para comparar
+- [x] subir la versión y añadir la entrada del changelog en un solo paso (`fmstudio bump patch|minor|major`)
+- [x] subida al portal de mods de Factorio (opcional, con tu propia clave de API)
+- [x] un workflow de GitHub Actions listo (`fmstudio init --ci`): comprobar, empaquetar y hacer la prueba de humo en cada push
+- [x] Compilación: elegir el perfil, mods adicionales y una partida guardada; un historial de ejecuciones para comparar
 
 **0.6: gráficos**
 - [ ] un editor de sprites en el estudio: crear y editar iconos y sprites, y montar animaciones (fotogramas, hoja de sprites, vista previa en vivo) sin salir del estudio
 
-**0.7: Blender**
-- [ ] integrar Factorio Mod Studio con Blender
+**0.7: interfaces de mods**
+- [ ] Añadir una pestaña **Interfaces** con un editor integrado basado en [Factorio Menu Designer](https://github.com/echochamber/factorio-menu-designer). Abrir diseños `.fui.lua` desde **Archivos**.
+- [ ] Previsualizar y validar diseños, editar propiedades y revisar el código Lua generado antes de exportarlo. Probar el menú en Factorio.
 
-**0.8: mundos**
-- [ ] un editor de mapas: nuevos planetas y superficies, biomas (qué casillas, decoraciones, recursos y enemigos aparecen y dónde, mediante autoplace y expresiones de ruido) y ajustes de generación del mapa, con una vista previa del terreno generado
+**0.8: Blender**
+- [ ] Añadir un adaptador de Blender para renderizar iconos de objetos y sprites animados de edificios a partir de modelos de Blender e importarlos a un mod.
 
 **0.9: Colecciones de mods y dependencias**
 - [ ] Guardar un perfil con las versiones exactas de los mods y restaurarlo en un espacio de trabajo vacío.
@@ -90,8 +91,9 @@ Dónde está el proyecto y qué viene después. Las versiones son objetivos, no 
 - [ ] Documentar las combinaciones de sistema operativo y versión de Factorio probadas, el resultado del arranque en macOS y los prototipos que admite el editor visual.
 
 **Más adelante**
+- un SDK público y un catálogo para complementos
+- un editor de mapas: nuevos planetas y superficies, biomas (qué casillas, decoraciones, recursos y enemigos aparecen y dónde, mediante autoplace y expresiones de ruido) y ajustes de generación del mapa, con una vista previa del terreno generado
 - Ajustar el equilibrio mediante un mod de parches independiente con código Lua consultable.
-- ejecutar desde el estudio las pruebas escritas para [FactorioTest](https://mods.factorio.com/mod/factorio-test)
 - una extensión de editor (VS Code) sobre la misma API
 
 ## Por qué

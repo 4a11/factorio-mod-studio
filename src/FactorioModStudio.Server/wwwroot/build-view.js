@@ -15,7 +15,15 @@
 // The full game (with graphics) can be installed the same way with a factorio.com account that owns Factorio: the dialog saves a
 // username and token (the token is sent to the studio once and never comes back) or uses the account the game is signed in to.
 
+import { sortIssues } from '/problems-logic.js';
+import { displayState, replacedArchive, smokeInputs, gameActions, archiveStatus, archiveLocks } from '/build-logic.js';
 import { t, getLanguage } from '/i18n.js';
+import { openRelease } from '/release-view.js';
+import { createLaunchPicker } from '/launch-view.js';
+import { openHistory } from '/history-view.js';
+import { canUpload } from '/upload-logic.js';
+import { openUpload } from '/upload-view.js';
+import { openRecovery } from '/recovery-view.js';
 
 const POLL_MS = 500;
 const INSTALL_POLL_MS = 700;
@@ -27,7 +35,7 @@ const enc = encodeURIComponent;
 
 const KINDS = ['validate', 'pack', 'smoke', 'run', 'try'];
 const ACTIVE = new Set(['queued', 'running']);
-const SOURCES = new Set(['ui', 'env', 'config', 'auto']);
+const SOURCES = new Set(['cli', 'ui', 'env', 'config', 'auto']);
 const MODES = new Set(['auto', 'manual', 'none']);
 const STORE_PREFIX = 'fms.install.';
 
@@ -49,9 +57,9 @@ export const cleanLine = (text) => String(text).replace(ANSI, '').replace(CONTRO
  * @param {{ api: (url: string, options?: object) => Promise<any>,
  *           el: (tag: string, props?: object, ...children: any[]) => HTMLElement,
  *           openFile: (path: string, line?: number) => void,
- *           modName: () => string | null }} host
+ *           modName: () => string | null, onPacked: Function, hasFile: Function, hasUnsaved: Function, modVersion: Function }} host
  */
-export function createBuildView({ api, el, openFile, modName }) {
+export function createBuildView({ api, el, openFile, modName, onPacked, hasFile, hasUnsaved, modVersion }) {
   const s = {
     modId: null,
     editable: false,
@@ -73,6 +81,9 @@ export function createBuildView({ api, el, openFile, modName }) {
     renderedN: 0,
     historySig: '',
     historyForce: false,
+    historyRequest: 0,
+    envRequest: 0,
+    historyError: false,
   };
 
   // Other views (action bar, output panel, command palette) follow this view's state instead of polling the jobs API themselves.
@@ -92,7 +103,10 @@ export function createBuildView({ api, el, openFile, modName }) {
   const refs = {};
   const label = (node, key) => { labels.push([node, key]); node.textContent = t(key); return node; };
   // A dump (the Prototypes tab's 'In the game' mode) has no button here but shows up in the history like the others.
-const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.${kind}`) : String(kind));
+  const kindLabel = (kind) => (KINDS.includes(kind) || ['dump', 'upload', 'publish'].includes(kind) ? t(`build.${kind}`) : String(kind));
+  const actions = () => gameActions(s.env, s.installs, modVersion());
+  const versionMismatch = () => s.env?.resolution?.mode === 'none' && !!s.env.resolution.modVersion && s.installs.some(i => i.version);
+  const envReason = () => s.env === 'failed' ? 'build.envFailed' : versionMismatch() ? 'build.noMatch' : 'build.env.notFound';
   const shown = () => (s.shownId ? s.entries.get(s.shownId) ?? null : null);
   const activeNow = () => !!s.runningId && isActive(s.entries.get(s.runningId));
 
@@ -104,14 +118,23 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   refs.readonly = label(el('div', { class: 'files-readonly small', 'data-testid': 'build-readonly', role: 'note' }), 'build.readonly');
 
   refs.ticks = el('input', { type: 'number', id: 'build-ticks', 'data-testid': 'build-ticks', min: '1', max: String(MAX_TICKS), step: '1', value: '600', inputmode: 'numeric' });
-  refs.seed = el('input', { type: 'number', id: 'build-seed', 'data-testid': 'build-seed', step: '1', value: '1', inputmode: 'numeric' });
+  refs.seed = el('input', { type: 'number', id: 'build-seed', 'data-testid': 'build-seed', min: '-2147483648', max: '2147483647', step: '1', value: '1', inputmode: 'numeric' });
+  for (const field of [refs.ticks, refs.seed]) {
+    field.addEventListener('input', () => {
+      field.removeAttribute('aria-invalid');
+      field.setCustomValidity('');
+      if (s.message?.key === 'build.error.ticks' || s.message?.key === 'build.error.seed') setMessage(null);
+    });
+  }
   refs.force = el('input', { type: 'checkbox', id: 'build-force', 'data-testid': 'build-force' });
   const field = (id, key, input) => el('div', { class: 'build-field' }, label(el('label', { for: id }), key), input);
   // The options belong to one action each: they sit in groups named after it.
-  refs.options = el('div', { class: 'files-viewbar build-options' },
-    el('div', { class: 'build-option-group' }, label(el('span', { class: 'build-option-title' }), 'build.options.smoke'),
-      field('build-ticks', 'build.ticks', refs.ticks),
-      field('build-seed', 'build.seed', refs.seed)),
+  refs.smokeOptions = el('div', { class: 'build-option-group' },
+    label(el('span', { class: 'build-option-title' }), 'build.options.smoke'),
+    field('build-ticks', 'build.ticks', refs.ticks),
+    field('build-seed', 'build.seed', refs.seed));
+  const launch = createLaunchPicker({ api, el, current: () => s.modId, installation: () => s.manualId });
+  refs.options = el('div', { class: 'files-viewbar build-options' }, launch.button, refs.smokeOptions,
     el('div', { class: 'build-option-group' }, label(el('span', { class: 'build-option-title' }), 'build.options.pack'),
       el('div', { class: 'build-field' }, refs.force, label(el('label', { for: 'build-force' }), 'build.force'))));
 
@@ -124,6 +147,13 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   };
   refs.validate = button('validate');
   refs.pack = button('pack');
+  refs.release = label(el('button', { type: 'button', class: 'files-btn build-release', 'data-testid': 'build-release',
+    'aria-haspopup': 'dialog' }), 'release.open');
+  refs.release.addEventListener('click', () => {
+    const id = s.modId;
+    openRelease({ api, el, id, name: modName(), hasUnsaved,
+      current: () => s.modId === id && s.editable, refresh: onPacked });
+  });
   refs.smoke = button('smoke');
   refs.run = button('run');
   refs.try = button('try');
@@ -135,7 +165,11 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   refs.run.addEventListener('click', () => start('run'));
   refs.try.addEventListener('click', () => start('try'));
   refs.cancel.addEventListener('click', cancel);
-  refs.actions = el('div', { class: 'files-actions build-actions' }, refs.validate, refs.pack, refs.smoke, refs.run, refs.try, refs.cancel);
+  const historyButton = label(el('button', { type: 'button', class: 'files-btn history-open',
+    'aria-haspopup': 'dialog', 'data-testid': 'history-open',
+    onclick: () => openHistory({ api, el, id: s.modId, name: modName(), selected: s.shownId, kindLabel }) }), 'history.open');
+  refs.actions = el('div', { class: 'files-actions build-actions' }, refs.validate, refs.pack, refs.smoke, refs.run, refs.try,
+    refs.cancel, historyButton, refs.release);
 
   refs.state = el('span', { class: 'build-state', 'data-testid': 'build-state', 'data-state': 'idle', role: 'status' });
   refs.message = el('span', { class: 'build-message', 'data-testid': 'build-message', role: 'alert' });
@@ -163,8 +197,6 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   refs.resolution.hidden = true;
   refs.installSelect = el('select', { id: 'build-install-select', 'data-testid': 'build-install-select' });
   refs.installManage = label(el('button', { type: 'button', 'data-testid': 'build-install-manage' }), 'build.install.manage');
-  refs.installHint = label(el('p', { class: 'small build-install-hint', 'data-testid': 'build-install-hint' }), 'build.install.noneHint');
-  refs.installHint.hidden = true;
   // Install a missing version: under the hint (for the mod's own version) and in the installations dialog (any branch).
   refs.getBox = el('div', { class: 'build-get', 'data-testid': 'build-get', role: 'status' });
   refs.getBox.hidden = true;
@@ -213,13 +245,151 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   // The "Factorio" card: which game runs the mod (and why), the picker, and what to install when none fits.
   refs.envCard = el('section', { class: 'build-card', 'data-testid': 'build-card', 'data-state': 'checking', 'aria-labelledby': 'build-card-title' },
     el('div', { class: 'build-card-head' }, label(el('h3', { id: 'build-card-title', class: 'build-card-title' }), 'build.card.title'), refs.env),
-    refs.resolution, refs.picker, refs.installHint, refs.getBox);
+    refs.resolution, refs.picker);
+  refs.installDetails = el('details', { class: 'build-install-details' },
+    label(el('summary', { class: 'small' }), 'build.get.heading'), refs.getBox);
+  refs.envCard.append(refs.installDetails);
   refs.toolbar = el('div', { class: 'files-toolbar build-toolbar' }, refs.actions, refs.options);
+  let zip = null, zipRequest = 0, selectedPack = null, checkingZip = false;
+  let recovery = null;
+  const recoveryText = el('strong');
+  const resume = label(el('button', { type: 'button', class: 'files-btn', 'aria-haspopup': 'dialog',
+    onclick: () => {
+      const id = s.modId;
+      if (!recovery?.pending) return refreshZip();
+      openRecovery({ api, el, id, draft: recovery, hasUnsaved, current: () => s.modId === id && s.editable,
+        refresh: () => { if (s.modId === id) refreshZip(); } });
+    } }), 'recovery.open');
+  const recoveryCard = el('section', { class: 'build-card up-pending', hidden: true },
+    el('div', {}, recoveryText, label(el('p', { class: 'small muted' }), 'recovery.help')), resume);
+  const zipPicker = el('select', { onchange: () => { selectedPack = zipPicker.value; refreshZip(); } });
+  const zipName = el('strong');
+  const zipStatus = el('strong', { role: 'status' });
+  const zipContext = el('span', { class: 'small muted' });
+  const zipWarning = el('span', { class: 'build-superseded small' });
+  const zipHint = el('div', { class: 'zip-hint small muted', hidden: true });
+  const manager = document.querySelector('meta[name="fms-archive-manager"]')?.content;
+  const revealKey = manager === 'explorer' ? 'zip.explorer' : manager === 'finder' ? 'zip.finder' : 'files.menu.reveal';
+  const zipReveal = manager && label(el('button', { type: 'button', class: 'files-btn', 'data-testid': 'zip-reveal',
+    onclick: () => revealZip(zip?.packId) }), revealKey);
+  let revealing = false;
+  async function revealZip(packId) {
+    if (!packId || revealing || !s.modId) return;
+    const seq = s.seq;
+    revealing = true;
+    try {
+      await api('/api/mods/' + enc(s.modId) + '/archive/reveal?packId=' + enc(packId), { method: 'POST' });
+    } catch (error) {
+      if (seq !== s.seq) return;
+      if (error.status === 404 || error.status === 409) {
+        setMessage(error.status === 404 ? 'zip.missing' : 'zip.invalid');
+        refreshZip();
+      } else setMessage('files.revealFailed', { message: error.message });
+    } finally { revealing = false; }
+  }
+  const zipHash = el('code', { class: 'small' });
+  const hashDetails = el('details', {}, el('summary', { text: 'SHA-256' }), zipHash);
+  const zipTest = label(el('button', { type: 'button', class: 'files-btn', 'data-testid': 'zip-test',
+    onclick: () => { if (!zipTest.disabled && zip?.packId) start('smoke', 'build', zip.packId); } }), 'zip.test');
+  const zipRefresh = label(el('button', { type: 'button', class: 'files-btn', onclick: () => refreshZip() }), 'zip.refresh');
+  const upload = label(el('button', { type: 'button', class: 'files-btn', 'aria-haspopup': 'dialog',
+    onclick: () => {
+      const id = s.modId, packId = zip.packId;
+      openUpload({ api, el, id, packId, hasUnsaved, current: () => s.modId === id && s.editable && zip?.packId === packId,
+        refresh: () => { if (s.modId === id) refreshZip(); } });
+    } }), 'upload.open');
+  const zipCard = el('section', { class: 'build-card build-zip', hidden: true },
+    el('div', { class: 'zip-line' }, el('div', { class: 'zip-identity' }, zipName, zipPicker,
+      el('div', { class: 'zip-result' }, zipStatus, zipContext, hashDetails), zipWarning),
+      el('div', { class: 'zip-buttons' }, zipReveal, zipRefresh, zipTest, upload)), zipHint);
   refs.jobs = el('aside', { class: 'build-jobs', 'data-testid': 'build-jobs' }, refs.historyHeading, refs.history);
-  refs.job = el('section', { class: 'build-job', 'data-testid': 'build-job' }, refs.statusRow, refs.result, refs.log, refs.truncated);
+  refs.logPanel = el('details', { class: 'build-log-panel' }, label(el('summary'), 'ui.bottom.output'), refs.log, refs.truncated);
+  refs.logPanel.addEventListener('toggle', () => { if (refs.logPanel.open && s.stick) refs.log.scrollTop = refs.log.scrollHeight; });
+  refs.job = el('section', { class: 'build-job', 'data-testid': 'build-job' }, refs.statusRow, refs.result, refs.logPanel);
   refs.main = el('div', { class: 'build-main' }, refs.jobs, el('div', { class: 'build-job-column' }, refs.empty, refs.job));
   refs.tip = label(el('p', { class: 'muted small files-tip' }), 'build.tip');
-  root.append(refs.envCard, refs.readonly, refs.toolbar, refs.main, refs.tip, refs.installDialog);
+  refs.historyError = label(el('div', { class: 'build-message', role: 'alert' }), 'build.historyError');
+  root.append(refs.readonly, refs.toolbar, refs.envCard, recoveryCard, zipCard, refs.historyError, refs.main, refs.tip, refs.installDialog);
+
+  function renderZip() {
+    recoveryCard.hidden = !s.editable || !recovery;
+    if (recovery) {
+      recoveryText.textContent = recovery.pending ? (recovery.simulated ? t('upload.scenario') + ' · ' : '') +
+        t('recovery.title') + ' · ' + recovery.archive : t('recovery.journal');
+      resume.textContent = recovery.pending ? t('recovery.open') : t('zip.refresh');
+      resume.disabled = checkingZip || activeNow() || s.starting;
+    }
+    zipCard.hidden = !s.editable || !zip || (!zip.exists && !zip.incomplete);
+    if (zipCard.hidden) return;
+    const active = s.entries.get(s.runningId)?.snap;
+    const running = !!active && active.kind === 'smoke' && active.archive?.packId === zip.packId;
+    const status = archiveStatus(zip, running);
+    const busy = activeNow() || s.starting || checkingZip;
+    const multiple = zip.builds?.length > 1;
+    zipName.hidden = multiple;
+    zipName.textContent = zip.name ?? t('zip.file');
+    zipPicker.hidden = !multiple;
+    zipPicker.disabled = zipRefresh.disabled = busy;
+    zipPicker.setAttribute('aria-label', t('zip.file'));
+    const available = actions().smoke || (versionMismatch() && s.installs.length > 0);
+    const gameReason = available ? null : !s.env || s.env === 'checking' ? 'build.env.checking' :
+      s.env === 'failed' ? 'build.envFailed' : 'zip.needsGame';
+    const locks = archiveLocks(status, { checking: checkingZip, busy, gameReason, recovery, publishable: canUpload(zip) });
+    for (const [button, reason, hint] of [[zipTest, locks.test, 'zip.hint'], [upload, locks.publish, 'upload.choose']]) {
+      button.disabled = !!reason;
+      button.title = t(reason || hint);
+      if (reason) button.setAttribute('aria-description', button.title);
+      else button.removeAttribute('aria-description');
+    }
+    if (zipReveal) zipReveal.disabled = busy || !zip.packId || zip.integrity !== 'ok';
+    zipRefresh.setAttribute('aria-busy', String(checkingZip));
+    zipRefresh.textContent = t(checkingZip ? 'content.loading' : 'zip.refresh');
+    zipHint.textContent = busy || status.disabled ? '' : [locks.test, locks.publish]
+      .filter(key => key && key !== 'recovery.title').map(key => t(key)).join(' ');
+    zipHint.hidden = !zipHint.textContent;
+    hashDetails.hidden = !zip.sha256;
+    zipHash.textContent = zip.sha256 || '';
+    zipStatus.textContent = t(checkingZip ? 'content.loading' : status.key);
+    zipStatus.dataset.tone = checkingZip ? '' : status.key === 'zip.passed' ? 'ok' :
+      (status.disabled && !running) || zip.state === 'failed' && !running ? 'error' : '';
+    zipContext.textContent = checkingZip || status.disabled ? '' : [
+      zip.gameVersion && 'Factorio ' + zip.gameVersion, zip.profile,
+      zip.startedAt && new Date(zip.startedAt).toLocaleString(getLanguage()),
+    ].filter(Boolean).join(' · ');
+    zipWarning.textContent = [!checkingZip && status.warning && t(status.warning), zip.incomplete && t('history.partial')].filter(Boolean).join(' ');
+    zipWarning.hidden = !zipWarning.textContent;
+  }
+
+  async function refreshZip() {
+    if (!s.modId || !s.editable) return;
+    const ticket = ++zipRequest;
+    const pending = api('/api/mods/' + enc(s.modId) + '/upload/recovery', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'status' }),
+    }).catch(() => ({ error: true }));
+    checkingZip = true;
+    renderZip();
+    let response;
+    try {
+      response = await api('/api/mods/' + enc(s.modId) + '/archive' + (selectedPack ? '?packId=' + enc(selectedPack) : ''));
+    } catch (error) {
+      if (ticket !== zipRequest) return;
+      if (error?.status === 404 && selectedPack) { selectedPack = null; return refreshZip(); }
+      response = { incomplete: true };
+    }
+    const result = await pending;
+    if (ticket !== zipRequest) return;
+    recovery = result.pending || result.error ? result : null;
+    checkingZip = false;
+    if (zip?.packId !== response.packId) hashDetails.open = false;
+    zip = response;
+    if (zip.builds?.length > 1) {
+      zipPicker.replaceChildren(...zip.builds.map(b => el('option', { value: b.id,
+        text: b.name + ' · ' + new Date(b.startedAt).toLocaleString(getLanguage()) + ' · ' + b.sha256.slice(0, 8) })));
+      zipPicker.value = zip.packId;
+    }
+    renderZip();
+  }
+  window.addEventListener('focus', () => { if (root.isConnected && !activeNow() && !checkingZip) refreshZip(); });
 
   // ------------------------------------------------------------ rendering
 
@@ -244,6 +414,7 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   function renderEnv() {
     const env = s.env;
     const found = !!env && typeof env === 'object' && env.found === true;
+    refs.envCard.hidden = !s.editable;
     refs.env.dataset.found = found ? 'true' : 'false';
     refs.envCard.dataset.state = env === 'checking' || env === null ? 'checking' : found ? 'ok' : 'missing';
     renderPicker();
@@ -264,15 +435,18 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
       renderGet();
       return;
     }
-    refs.env.replaceChildren(el('strong', { class: 'build-env-missing', text: t('build.env.notFound') }), el('p', { class: 'small', text: t('build.env.hint') }));
+    const mismatch = versionMismatch();
+    const versions = [...new Set(s.installs.map(i => i.version).filter(Boolean))].join(', ');
+    const hint = mismatch ? t('build.versions', { version: env.resolution.modVersion, installed: versions }) : t('build.env.hint');
+    refs.env.replaceChildren(el('strong', { class: 'build-env-missing', text: t(envReason()) }),
+      el('span', { class: 'small muted', text: hint }));
     renderGet();
   }
 
   function renderResolution() {
     const resolution = s.env && typeof s.env === 'object' ? s.env.resolution : null;
     const mode = resolution && MODES.has(resolution.mode) ? resolution.mode : null;
-    refs.resolution.hidden = !mode;
-    refs.installHint.hidden = mode !== 'none';
+    refs.resolution.hidden = !mode || mode === 'none';
     if (!mode) { refs.resolution.dataset.mode = 'none'; refs.resolution.replaceChildren(); return; }
     refs.resolution.dataset.mode = mode;
     refs.resolution.replaceChildren(
@@ -282,18 +456,23 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
 
   function renderStatus() {
     const entry = shown();
-    const state = entry ? entry.snap.state : 'idle';
+    const state = entry ? displayState(entry.snap) : 'idle';
     refs.state.dataset.state = state;
     refs.state.textContent = t(`build.state.${state}`);
-    refs.jobTitle.textContent = entry ? kindLabel(entry.snap.kind) : '';
+    refs.jobTitle.textContent = entry ? kindLabel(entry.snap.kind) + (entry.snap.kind === 'smoke' && entry.snap.archive ? ' · ZIP' : '') : '';
     refs.jobTime.textContent = entry ? timeText(entry.snap.startedAt) : '';
-    // Before the first job (or with none chosen) the explanation takes the place of the job; a message still shows above it.
-    refs.empty.hidden = !!entry;
+    // Do not label an existing history as empty while loading a job.
+    refs.empty.hidden = !!entry || s.history.length > 0 || s.historyError;
     refs.job.hidden = !entry && !s.message;
-    refs.log.hidden = !entry;
+    refs.logPanel.hidden = !entry;
+    if (entry && refs.logPanel.dataset.job !== entry.snap.id) {
+      refs.logPanel.dataset.job = entry.snap.id;
+      refs.logPanel.open = isActive(entry) || !entry.snap.result || entry.snap.state === 'failed';
+    }
     let text = '';
     if (s.message) text = s.message.text ?? t(s.message.key, s.message.params);
-    else if (entry && entry.snap.state === 'failed' && entry.snap.error) text = entry.snap.error;
+    else if (entry?.snap.state === 'failed' && entry.snap.error &&
+             !(entry.snap.result && entry.snap.error === 'validation errors')) text = entry.snap.error;
     refs.message.textContent = text;
     refs.message.hidden = text === '';
     notify();
@@ -301,7 +480,11 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
 
   function renderButtons() {
     const busy = activeNow() || s.starting;
-    const factorio = !!s.env && typeof s.env === 'object' && s.env.found === true;
+    const game = actions();
+    refs.options.hidden = !s.editable;
+    refs.smokeOptions.hidden = !game.smoke;
+    refs.force.disabled = busy || !s.editable;
+    refs.ticks.disabled = refs.seed.disabled = busy || !s.editable || !game.smoke;
     refs.readonly.hidden = s.editable;
 
     const setDisabled = (node, disabled, reasonKey) => {
@@ -310,12 +493,18 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
     };
     setDisabled(refs.validate, busy);
     setDisabled(refs.pack, busy || !s.editable, !s.editable ? 'build.readonlyShort' : null);
-    setDisabled(refs.smoke, busy || !s.editable || !factorio, !s.editable ? 'build.readonlyShort' : !factorio ? 'build.env.notFound' : null);
-    setDisabled(refs.run, busy || !s.editable || !factorio, !s.editable ? 'build.readonlyShort' : !factorio ? 'build.env.notFound' : null);
-    setDisabled(refs.try, busy || !s.editable || !factorio, !s.editable ? 'build.readonlyShort' : !factorio ? 'build.env.notFound' : null);
+    refs.release.hidden = !s.editable;
+    refs.release.disabled = busy;
+    launch.render(busy);
+    for (const kind of ['smoke', 'run', 'try']) {
+      const reason = !s.editable ? 'build.readonlyShort' : !game.smoke ? envReason() :
+        game.headless ? 'build.game.runNeedsGame' : 'build.tryOld';
+      setDisabled(refs[kind], busy || !s.editable || !game[kind], game[kind] && s.editable ? null : reason);
+    }
     if (!refs.try.disabled) refs.try.setAttribute('title', t('build.tryTitle'));
     refs.cancel.hidden = !activeNow();
     refs.cancel.disabled = s.cancelling;
+    renderZip();
     notify();
   }
 
@@ -356,7 +545,7 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   const issueRow = (issue, options = {}) => {
     const file = typeof issue.file === 'string' && issue.file ? issue.file : null;
     const line = Number.isInteger(issue.line) ? issue.line : null;
-    const open = file && options.canOpen !== false;
+    const open = file && hasFile(file) && options.canOpen !== false;
     const where = file ? (line ? `${file}:${line}` : file) : null;
     const row = el('li', {
       class: 'build-issue' + (open ? ' clickable' : ''),
@@ -368,7 +557,7 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
     el('span', { class: `badge ${issue.severity}`, text: t(`severity.${issue.severity}`) === `severity.${issue.severity}` ? issue.severity : t(`severity.${issue.severity}`) }),
     issue.code ? el('span', { class: 'mono', text: issue.code }) : null,
     el('span', { class: 'build-issue-text', text: issue.message }),
-    where ? (open ? el('button', { class: 'link mono', type: 'button', text: where }) : el('span', { class: 'muted mono', text: where })) : null);
+    where ? (open ? el('button', { class: 'link mono', type: 'button', text: where }) : el('span', { class: 'muted mono', text: where, title: t('problems.missingFile') })) : null);
     return row;
   };
 
@@ -379,22 +568,43 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
     const { snap } = entry;
     const result = snap.result;
     const nodes = [];
+    if (snap.kind === 'smoke' && snap.archive)
+      refs.result.append(el('p', { class: 'small mono', text: snap.archive.name + ' · SHA-256 ' + snap.archive.sha256 }));
 
-    if (snap.state === 'cancelled') nodes.push(el('p', { class: 'muted', text: t('build.result.cancelled') }));
+    if (snap.state === 'cancelled') {
+      // A cancelled smoke job can carry partial diagnostics, but it has no pass/fail verdict.
+      refs.result.append(el('p', { class: 'muted', text: t('build.result.cancelled') }));
+      if (result?.diagnostics?.length) refs.result.append(...gameLog(result));
+      return;
+    }
 
     if (result && snap.kind === 'validate') {
       nodes.push(el('p', { class: 'build-verdict', 'data-ok': result.errors === 0 ? 'true' : 'false', text: t('build.result.validate', { errors: result.errors, warnings: result.warnings, infos: result.infos }) }));
       nodes.push(issueList(result.issues));
     } else if (result && snap.kind === 'pack') {
       if (result.success) {
-        nodes.push(el('p', { class: 'build-verdict', 'data-ok': 'true', text: t('build.result.packed', { archive: result.archive, files: result.fileCount, size: sizeText(result.bytes) }) }));
-        if (result.downloadUrl) {
-          nodes.push(el('p', {}, el('a', { class: 'link', 'data-testid': 'build-download', href: result.downloadUrl, download: result.archive || '', text: t('build.result.download', { archive: result.archive }) })));
+        nodes.push(el('p', { class: 'build-verdict', 'data-ok': displayState(snap) === 'withErrors' ? 'warning' : 'true', text: t('build.result.packed', { archive: result.archive, files: result.fileCount, size: sizeText(result.bytes) }) }));
+        if (replacedArchive(snap, s.history)) {
+          nodes.push(el('p', { class: 'small build-superseded', text: t('build.replaced') }));
+        } else if (manager && snap.archive?.packId) {
+          nodes.push(el('p', {}, el('button', { type: 'button', class: 'files-btn', 'data-testid': 'build-reveal',
+            text: t(revealKey), title: result.archive, onclick: () => revealZip(snap.archive.packId) })));
+        } else if (!manager && result.downloadUrl) {
+          const href = result.downloadUrl + (snap.archive ? '?sha256=' + enc(snap.archive.sha256) : '');
+          nodes.push(el('p', {}, el('a', { class: 'link', 'data-testid': 'build-download', href, download: result.archive || '', text: t('build.result.download', { archive: result.archive }) })));
         }
       } else {
         nodes.push(el('p', { class: 'build-verdict', 'data-ok': 'false', text: t('build.result.notPacked') }));
       }
-      nodes.push(issueList(result.issues));
+      if (result.issues?.length) {
+        const counts = { errors: 0, warnings: 0, infos: 0 };
+        for (const issue of result.issues) {
+          if (issue.severity === 'error') counts.errors++;
+          if (issue.severity === 'warning') counts.warnings++;
+          if (issue.severity === 'info') counts.infos++;
+        }
+        nodes.push(el('p', { class: 'small', text: t('build.result.validate', counts) }), issueList(result.issues));
+      }
     } else if (result && snap.kind === 'smoke') {
       nodes.push(el('p', {
         class: 'build-verdict', 'data-testid': 'build-verdict', 'data-ok': result.passed ? 'true' : 'false',
@@ -402,7 +612,7 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
       }));
       nodes.push(...gameLog(result));
     } else if (result && (snap.kind === 'run' || snap.kind === 'try')) {
-      nodes.push(el('p', { class: 'build-verdict', 'data-ok': result.exitCode === 0 ? 'true' : 'false', 'data-testid': 'build-exit-code', text: t('build.result.runExit', { code: result.exitCode }) }));
+      nodes.push(el('p', { class: 'build-verdict', 'data-ok': displayState(snap) === 'withErrors' ? 'warning' : result.exitCode === 0 ? 'true' : 'false', 'data-testid': 'build-exit-code', text: t('build.result.runExit', { code: result.exitCode }) }));
       if (Array.isArray(result.diagnostics)) nodes.push(...gameLog(result));
     } else if (result && snap.kind === 'dump') {
       nodes.push(el('p', { class: 'build-verdict', 'data-ok': snap.state === 'succeeded' ? 'true' : 'false', 'data-testid': 'build-dump',
@@ -410,7 +620,7 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
       if (Array.isArray(result.diagnostics) && result.diagnostics.length) nodes.push(...gameLog({ ...result, warningCount: 0 }));
     }
 
-    refs.result.replaceChildren(...nodes);
+    refs.result.append(...nodes);
   }
 
   /** What the game's log said (smoke test output, or factorio-current.log after a run): the counts and every message. */
@@ -438,11 +648,12 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   }
 
   function issueRows(issues) {
-    const list = el('ul', { class: 'build-issues' }, issues.slice(0, ISSUE_PREVIEW).map((issue) => issueRow(issue)));
+    const ordered = sortIssues(issues);
+    const list = el('ul', { class: 'build-issues' }, ordered.slice(0, ISSUE_PREVIEW).map(issue => issueRow(issue)));
     if (issues.length <= ISSUE_PREVIEW) return list;
     const more = el('button', { type: 'button', class: 'linklike small build-issues-more', 'data-testid': 'build-issues-more',
       text: t('build.result.showAll', { n: issues.length }) });
-    more.addEventListener('click', () => { list.replaceChildren(...issues.map((issue) => issueRow(issue))); more.remove(); });
+    more.addEventListener('click', () => { list.replaceChildren(...ordered.map(issue => issueRow(issue))); more.remove(); });
     return el('div', { class: 'build-issues-box' }, list, more);
   }
 
@@ -459,6 +670,7 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   }
 
   function renderHistory() {
+    refs.historyError.hidden = !s.historyError;
     refs.jobs.hidden = s.history.length === 0; // the empty state on the right says it all
     const signature = s.history.map((job) => `${job.id}:${(s.entries.get(job.id) ?? job).snap?.state ?? job.state}`).join('|') + `#${s.shownId}`;
     if (signature === s.historySig && !s.historyForce) return;
@@ -468,7 +680,7 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
     if (!s.history.length) { refs.history.replaceChildren(el('li', { class: 'muted', text: t('build.history.empty') })); return; }
     refs.history.replaceChildren(...s.history.map((job) => {
       const entry = s.entries.get(job.id);
-      const state = entry ? entry.snap.state : job.state;
+      const state = displayState(entry?.snap ?? job);
       const time = timeText(job.startedAt);
       return el('li', {
         class: 'build-history-item' + (job.id === s.shownId ? ' current' : ''),
@@ -477,7 +689,7 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
         onclick: () => select(job.id),
       }, el('button', { type: 'button', class: 'build-history-button' },
         el('span', { class: `build-history-dot ${state}`, 'aria-hidden': 'true' }),
-        el('span', { class: 'build-history-kind', text: kindLabel(job.kind) }),
+        el('span', { class: 'build-history-kind', text: job.kind === 'smoke' && job.archive ? t('zip.test') : kindLabel(job.kind) }),
         el('span', { class: 'muted small build-history-time', text: time }),
         el('span', { class: `build-history-state ${state}`, text: t(`build.state.${state}`) })));
     }));
@@ -496,8 +708,11 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
 
   // ------------------------------------------------------------ data
 
-  function remember(snap) {
+  function remember(snap, started = false) {
     let entry = s.entries.get(snap.id);
+    // A small ZIP may already be finished in the POST response. Opening history is not a new build.
+    if ((started || s.runningId === snap.id) && snap.kind === 'pack' && snap.state === 'succeeded' &&
+        entry?.snap.state !== 'succeeded') onPacked?.();
     if (!entry) {
       entry = { snap, lines: [], lastN: 0, loaded: false, trimmed: false };
       s.entries.set(snap.id, entry);
@@ -679,7 +894,7 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   async function changed(result) {
     applyInstalls(result);
     dropUnknownChoice();
-    await refreshEnv(true);
+    await refreshEnv();
   }
 
   async function installCall(url, options, failKey) {
@@ -776,8 +991,11 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   refs.installDialog.addEventListener('close', () => { pathState.seq++; pathState.pending = false; showAddForm(false); });
   refs.installSelect.addEventListener('change', () => {
     s.manualId = refs.installSelect.value || null;
+    s.env = 'checking';
+    renderEnv();
+    renderButtons();
     if (s.modId) rememberChoice(s.modId, s.manualId);
-    refreshEnv(true);
+    refreshEnv();
   });
 
   // ------------------------------------------------------------ install a missing Factorio (headless server)
@@ -834,7 +1052,7 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   async function installedNow() {
     get.available = null;
     try { applyInstalls(await api('/api/factorio/installations/rescan', { method: 'POST' })); } catch { /* refreshEnv reports problems */ }
-    await refreshEnv(true);
+    await refreshEnv();
     if (refs.installDialog.open) loadAvailable();
   }
 
@@ -982,7 +1200,8 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
     const chosenId = s.env && typeof s.env === 'object' ? s.env.resolution?.chosenId : null;
     const gameOnly = !missing && !!branch && !!chosenId && s.installs.some((i) => i.id === chosenId && i.headless === true);
     const forThisMod = get.install && branch && get.install.version.startsWith(`${branch}.`);
-    refs.getBox.hidden = !(missing || gameOnly || installing() || (forThisMod && get.install.state !== 'succeeded'));
+    refs.installDetails.hidden = refs.getBox.hidden = !(missing || gameOnly || installing() || (forThisMod && get.install.state !== 'succeeded'));
+    if (installing() || (forThisMod && get.install.state !== 'succeeded')) refs.installDetails.open = true;
     if (!refs.getBox.hidden && !get.available && !get.loading && !get.availableError) loadAvailable();
     refs.getBox.replaceChildren(...mainBox(branch, gameOnly).filter(Boolean)); // replaceChildren would print null / false as text
     if (refs.installDialog.open) refs.getDialogBox.replaceChildren(...dialogBox().filter(Boolean));
@@ -1066,23 +1285,25 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   }
 
   /** Loads the candidate installations and how the mod's installation is chosen. */
-  async function refreshEnv(keepCurrent = false) {
+  async function refreshEnv() {
+    const request = ++s.envRequest;
     const seq = s.seq;
     const modId = s.modId;
+    const stale = () => seq !== s.seq || request !== s.envRequest;
     try {
       const list = await api('/api/factorio/installations');
-      if (seq !== s.seq) return;
+      if (stale()) return;
       s.installs = Array.isArray(list?.installations) ? list.installations : [];
       dropUnknownChoice();
     } catch { /* the environment call below reports the problem */ }
     try {
       const query = modId ? `?modId=${enc(modId)}${s.manualId ? `&installation=${enc(s.manualId)}` : ''}` : '';
       const result = await api(`/api/environment${query}`);
-      if (seq !== s.seq) return;
-      s.env = { ...(result?.factorio ?? { found: false, path: null, error: null }), resolution: result?.resolution ?? null };
-    } catch (error) {
-      if (seq !== s.seq) return;
-      if (!keepCurrent || !s.env || typeof s.env !== 'object') s.env = { found: false, path: null, error: error.message, resolution: null };
+      if (stale()) return;
+      s.env = { ...(result?.factorio ?? { found: false }), resolution: result?.resolution ?? null };
+    } catch {
+      if (stale()) return;
+      s.env = 'failed';
     }
     renderEnv();
     renderButtons();
@@ -1091,23 +1312,36 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   async function refreshHistory() {
     const seq = s.seq;
     const modId = s.modId;
+    const request = ++s.historyRequest;
     let list;
-    try { list = await api(`/api/jobs?modId=${enc(modId)}`); } catch { return; }
-    if (seq !== s.seq || !Array.isArray(list)) return;
+    try { list = await api(`/api/jobs?modId=${enc(modId)}`); } catch { /* show a separate history error */ }
+    if (seq !== s.seq || request !== s.historyRequest) return;
+    s.historyError = !Array.isArray(list);
+    if (s.historyError) { renderHistory(); renderStatus(); return; }
     s.history = list;
+    if (root.isConnected && !activeNow()) refreshZip();
+    const retained = new Set(list.map(job => job.id));
+    for (const id of s.entries.keys()) {
+      if (!retained.has(id) && id !== s.runningId && id !== s.shownId) s.entries.delete(id);
+    }
     for (const job of list) {
       const known = s.entries.get(job.id);
       // The job being polled is updated by the poll only: it also has to fetch the rest of its log before it counts as finished.
       if (known && job.id !== s.runningId) known.snap = { ...known.snap, ...job };
     }
     renderHistory();
+    renderStatus();
+    if (shown()?.snap.kind === 'pack') renderResult();
     return list;
   }
 
   /** Re-attaches to a job that is still running after a reload (or after a "busy" answer). */
   async function attachActive(list) {
     const active = (list || s.history).find((job) => ACTIVE.has(job.state));
-    if (!active) return;
+    if (!active) {
+      if (!s.starting && list?.length && !list.some(job => job.id === s.shownId)) await select(list[0].id);
+      return;
+    }
     if (s.runningId !== active.id) {
       s.runningId = active.id;
       s.entries.delete(active.id);
@@ -1153,7 +1387,7 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
       renderButtons();
       renderHistory();
     } catch (error) {
-      if (seq !== s.seq) return;
+      if (seq !== s.seq || s.runningId !== id) return;
       if (error?.status === 404) { // evicted or unknown: nothing more to follow
         s.runningId = null;
         setMessageText(error.message);
@@ -1168,47 +1402,55 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   }
 
   async function select(id) {
-    if (s.shownId === id) return;
+    if (s.shownId === id && s.entries.get(id)?.loaded && !s.message) return;
     const seq = s.seq;
     s.shownId = id;
     s.stick = true;
     s.message = null;
-    const entry = s.entries.get(id);
+    let entry = s.entries.get(id);
+    const summary = s.history.find(job => job.id === id);
+    if (summary?.archive && !activeNow()) { selectedPack = summary.archive.packId; refreshZip(); }
+    if (!entry && summary) entry = remember(summary);
     renderAll();
-    if (entry && entry.loaded) return;
+    if (entry?.loaded || id === s.runningId) return;
     try {
       const snap = await api(`/api/jobs/${enc(id)}?after=0`);
-      if (seq !== s.seq) return;
+      if (seq !== s.seq || s.shownId !== id || id === s.runningId) return;
       const known = s.entries.get(id);
       if (known) { known.lines = []; known.lastN = 0; }
       remember(snap);
       if (s.shownId === id) { s.renderedId = null; renderStatus(); renderLog(true); renderResult(); }
       renderHistory();
     } catch (error) {
-      if (seq !== s.seq) return;
+      if (seq !== s.seq || s.shownId !== id) return;
       setMessageText(error.message);
     }
   }
 
   function inputs(kind) {
     const body = { kind };
-    if (kind === 'smoke') {
-      const ticksText = refs.ticks.value.trim();
-      const ticks = Number(ticksText);
-      if (!/^\d+$/.test(ticksText) || !Number.isSafeInteger(ticks) || ticks < 1 || ticks > MAX_TICKS) return { error: 'build.error.ticks' };
-      const seedText = refs.seed.value.trim();
-      if (!/^-?\d+$/.test(seedText) || !Number.isSafeInteger(Number(seedText)) || Math.abs(Number(seedText)) > 2147483647) return { error: 'build.error.seed' };
-      body.ticks = ticks;
-      body.seed = Number(seedText);
-    }
-    if (kind === 'pack') body.force = refs.force.checked;
+    if (kind === 'smoke') return smokeInputs(refs.ticks.value.trim(), refs.seed.value.trim());
+    if (kind === 'pack') body.force = root.isConnected && refs.force.checked;
     return { body };
   }
 
-  async function start(kind, origin = 'build') {
+  async function start(kind, origin = 'build', packId = null) {
     if (s.starting || activeNow() || !s.modId) return;
+    if (kind !== 'validate' && !s.editable) return;
+    if (!packId && ['smoke', 'run', 'try'].includes(kind) && !actions()[kind]) return;
     const { body, error } = inputs(kind);
-    if (error) { setMessage(error); return; }
+    if (error) {
+      const field = error === 'build.error.ticks' ? refs.ticks : refs.seed;
+      field.setAttribute('aria-invalid', 'true');
+      field.setCustomValidity(t(error));
+      if (root.isConnected) field.reportValidity();
+      else setMessage(error);
+      return;
+    }
+    if (!packId && hasUnsaved() && !confirm(t('build.savedOnly'))) return;
+    if (packId) body.packId = packId;
+    if (kind === 'pack') selectedPack = null;
+    if (['smoke', 'run', 'try'].includes(kind)) body.launch = launch.selection();
     if ((kind === 'smoke' || kind === 'run' || kind === 'try') && s.manualId) body.installation = s.manualId;
 
     const seq = s.seq;
@@ -1221,8 +1463,9 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       });
       if (seq !== s.seq) return;
+      if (kind === 'pack') refs.force.checked = false;
       s.entries.delete(snap.id);
-      remember(snap);
+      remember(snap, true);
       s.shownId = snap.id;
       s.runningId = ACTIVE.has(snap.state) ? snap.id : null;
       s.stick = true;
@@ -1245,7 +1488,7 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
       } else if (failure?.status === 400 && body.installation) {
         setMessage('build.error.request', { message: failure?.message ?? '' });
         dropUnknownChoice();
-        refreshEnv(true);
+        refreshEnv();
       } else {
         setMessage('build.error.request', { message: failure?.message ?? '' });
       }
@@ -1266,7 +1509,12 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
     } catch (error) {
       if (seq !== s.seq) return;
       if (error?.status !== 409) setMessageText(error.message);
-      try { remember(await api(`/api/jobs/${enc(id)}?after=${s.entries.get(id)?.lastN ?? 0}`)); } catch { /* the poll will report it */ }
+      try {
+        const snap = await api(`/api/jobs/${enc(id)}?after=${s.entries.get(id)?.lastN ?? 0}`);
+        if (seq !== s.seq) return;
+        remember(snap);
+      } catch { /* the poll will report it */ }
+      if (seq !== s.seq) return;
     }
     s.cancelling = false;
     const entry = s.entries.get(id);
@@ -1280,6 +1528,10 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
   }
 
   function reset() {
+    zipRequest++;
+    recovery = zip = selectedPack = null;
+    recoveryCard.hidden = true;
+    checkingZip = false;
     s.seq += 1;
     clearTimeout(s.pollTimer);
     Object.assign(s, {
@@ -1287,6 +1539,14 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
       starting: false, cancelling: false, pollTimer: 0, pollFailures: 0, stick: true, renderedId: null, renderedN: 0, historySig: '',
     });
     s.entries.clear();
+    s.historyError = false;
+    refs.force.checked = false;
+    for (const field of [refs.ticks, refs.seed]) {
+      field.value = field.defaultValue;
+      field.removeAttribute('aria-invalid');
+      field.setCustomValidity('');
+    }
+    refs.installDetails.open = false;
     refs.logText.data = '';
     renderAll();
   }
@@ -1305,9 +1565,11 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
       cancelling: s.cancelling,
       factorioFound: !!env && env.found === true,
       factorioVersion: env?.version ?? null,
-      envReady: !!env,
+      envReady: !!env || s.env === 'failed',
+      envReason: envReason(),
+      game: actions(),
       mode: env?.resolution && MODES.has(env.resolution.mode) ? env.resolution.mode : 'none',
-      latest: latest ? { id: latest.id, kind: latest.kind, state: latest.state, startedAt: latest.startedAt, finishedAt: latest.finishedAt ?? null } : null,
+      latest: latest ? { id: latest.id, kind: latest.kind, state: latest.state, displayState: displayState(latest), startedAt: latest.startedAt, finishedAt: latest.finishedAt ?? null } : null,
       shownId: s.shownId,
     };
   }
@@ -1329,8 +1591,8 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
     getLog,
     /** Problems the game reported in the newest smoke test or run of this mod (empty when it has none or is still running). */
     gameIssues() {
-      const newest = s.history[0] ? s.entries.get(s.history[0].id)?.snap ?? s.history[0] : null;
-      return newest && (newest.kind === 'smoke' || newest.kind === 'run' || newest.kind === 'try') ? gameIssuesOf(newest.result) : [];
+      const game = s.history.find(job => ['smoke', 'run', 'try'].includes(job.kind));
+      return game ? gameIssuesOf((s.entries.get(game.id)?.snap ?? game).result) : [];
     },
     onChange(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     onStarted(listener) { startedListeners.add(listener); return () => startedListeners.delete(listener); },
@@ -1370,6 +1632,7 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
       }
       s.editable = !!editable;
       // A redraw of the page detaches this subtree; a dialog that was open then comes back non-modal: make it modal again.
+      if (!fresh && !activeNow()) refreshZip();
       if (refs.installDialog.open && !refs.installDialog.matches(':modal') && root.isConnected) { refs.installDialog.removeAttribute('open'); refs.installDialog.showModal(); }
       renderAll();
       if (fresh) {
@@ -1382,6 +1645,7 @@ const kindLabel = (kind) => (KINDS.includes(kind) || kind === 'dump' ? t(`build.
 
     /** The interface language changed: redraw all translated text in place. */
     retranslate() {
+      if (root.isConnected) refreshZip();
       for (const [node, key] of labels) node.textContent = t(key);
       refs.pathInput.setAttribute('placeholder', t('build.path.placeholder'));
       renderInstallList();

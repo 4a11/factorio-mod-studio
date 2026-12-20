@@ -6,6 +6,7 @@
 // The originals come from the game: when the mod has no game data yet, a dump job (the Prototypes tab's "In the game") starts by
 // itself the first time a block is opened, and the editor fills in when it is done.
 
+import { draftFor, setValue, draftState, hasDrafts, filterBlocks, planMatches } from '/blocks-logic.js';
 import { t, formatNumber } from '/i18n.js';
 import { fieldLabel, shownValue, resetText } from '/block-props.js';
 import { createColourField } from '/colour-field.js';
@@ -15,21 +16,62 @@ const POLL_MS = 1000;
 const TOAST_MS = 10000;
 
 /**
- * @param {{ api: Function, el: Function, openFile: (path: string, line?: number) => void, fileUrl: (path: string) => string,
+ * @param {{ scheduleRefresh: Function, api: Function, el: Function, openFile: (path: string, line?: number) => void, fileUrl: (path: string) => string,
  *   installation: (modId: string) => string | null }} host
  */
-export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
+export function createBlocksView({ scheduleRefresh, api, el, openFile, fileUrl, installation }) {
   const enc = encodeURIComponent;
   const root = el('div', { class: 'bv', 'data-testid': 'blocks' });
-  /** Per mod: { selected, filter, details: Map(file -> data), edits: Map(key -> text), rename, dump: { id, line } | null, dumpTried, dumpError, overview } */
   const mods = new Map();
-  let current = null; // { modId, editable, overview }
+  let current = null;
   let pollTimer = 0;
 
   const stateOf = (modId) => {
-    if (!mods.has(modId)) mods.set(modId, { selected: null, filter: '', details: new Map(), loading: new Set(), edits: new Map(), rename: null, dump: null, dumpTried: false, dumpError: null, overview: null });
+    if (!mods.has(modId)) mods.set(modId, {
+      selected: null, filter: '', details: new Map(), loading: new Map(), drafts: new Map(),
+      rename: null, dump: null, dumpTried: false, dumpError: null, overview: null, busy: false,
+      get draft() { return draftFor(this.drafts, this.selected); },
+      get edits() { return this.draft.values; },
+      get colourEdit() { return this.draft.colour; },
+      set colourEdit(value) { this.draft.colour = value; },
+    });
     return mods.get(modId);
   };
+
+  const unsaved = (s) => !!s && (hasDrafts(s.drafts) || !!s.rename && s.rename.value !== s.rename.initial);
+  window.addEventListener('beforeunload', e => {
+    if ([...mods.values()].some(unsaved)) { e.preventDefault(); e.returnValue = ''; }
+  });
+
+  // One write at a time. Never use a later selection as the target of an outstanding request.
+  async function write(s, action) {
+    if (s.busy || !current?.editable || stateOf(current.modId) !== s) return;
+    s.busy = true;
+    root.inert = true;
+    closeMenu(false);
+    try { await action(); }
+    finally {
+      s.busy = false;
+      if (stateOf(current.modId) === s) {
+        root.inert = false;
+        renderKeepingFocus();
+      }
+    }
+  }
+
+  function cancelRename(s) {
+    clearTimeout(s.rename?.timer);
+    s.rename = null;
+  }
+
+  function choose(s, file) {
+    if (s.busy || s.rename?.pending) return false;
+    if (!file || s.selected === file) return true;
+    if (s.rename?.value.trim() && s.rename.value.trim() !== s.rename.initial && !confirm(t('editor.discardConfirm'))) return false;
+    cancelRename(s);
+    s.selected = file;
+    return true;
+  }
 
   // ------------------------------------------------------------ small shared pieces: toast, confirm, menu
 
@@ -93,9 +135,10 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
     const data = s.details.get(s.selected);
     s.colourEdit = data?.color && !sameHue(colour, data.color) ? colour : null;
     paintColourBar(s);
+    root.querySelector('.bv-item[aria-selected="true"]')?.classList.toggle('has-draft', !!s.colourEdit || !!s.edits.size);
     previewTiles(data, s.colourEdit);
   } });
-  const colourApply = el('button', { type: 'button', class: 'primary', 'data-testid': 'blocks-colour-apply', onclick: () => applyColour() });
+  const colourApply = el('button', { type: 'button', class: 'primary', 'data-testid': 'blocks-colour-apply', onclick: () => write(stateOf(current.modId), applyColour) });
   const colourCancel = el('button', { type: 'button', 'data-testid': 'blocks-colour-cancel', onclick: () => {
     const s = stateOf(current.modId);
     s.colourEdit = null;
@@ -113,7 +156,7 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
 
   function colourSection(s, summary, data) {
     if (!data.color || !data.kind) return null;
-    const key = `${summary.file}|${data.color}`;
+    const key = `${current.modId}|${summary.file}|${data.color}`;
     const editable = current.editable && data.editable && !data.needsUpgrade;
     if (colourBound !== key) {
       colourBound = key;
@@ -131,12 +174,13 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
   const MAX_ICON_BYTES = 4 * 1024 * 1024;
   const iconPicker = el('input', { type: 'file', accept: 'image/png,.png', hidden: true, 'data-testid': 'blocks-icon-file' });
   document.body.append(iconPicker);
-  let pickFor = null; // the suffix Replace... was pressed for
+  let pickFor = null;
 
   iconPicker.addEventListener('change', () => {
     const picked = iconPicker.files?.[0];
     iconPicker.value = '';
-    if (picked && pickFor !== null) replaceIcon(pickFor, picked);
+    if (picked && pickFor) replaceIcon(pickFor, picked);
+    pickFor = null;
   });
 
   function previewTiles(data, colour) {
@@ -163,6 +207,7 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
 
   function iconTiles(s, summary, data, editable) {
     const files = data.iconFiles || [];
+    const target = suffix => ({ suffix, modId: current.modId, file: summary.file });
     if (!files.length) return null;
     return el('div', { class: 'bv-icons', 'data-testid': 'blocks-icons' },
       el('span', { class: 'cf-label', text: t('icons.label') }),
@@ -174,10 +219,10 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
             el('span', { class: 'mono small', text: f.prototype }),
             el('span', { class: 'muted small', text: f.custom ? t('icons.own') : f.path ? t('icons.recoloured') : t('icons.tinted') })),
           editable && el('span', { class: 'bv-icon-actions' },
-            el('button', { type: 'button', class: 'files-btn', 'data-testid': 'blocks-icon-replace', onclick: () => { pickFor = f.suffix; iconPicker.click(); } },
+            el('button', { type: 'button', class: 'files-btn', 'data-testid': 'blocks-icon-replace', onclick: () => { pickFor = target(f.suffix); iconPicker.click(); } },
               el('span', { class: 'files-btn-icon', 'aria-hidden': 'true', text: '⇪' }), el('span', { text: t('icons.replace') })),
             f.custom && data.icons && el('button', { type: 'button', class: 'linklike small', 'data-testid': 'blocks-icon-restore', title: t('icons.restoreHint'),
-              onclick: () => restoreIcon(f.suffix), text: t('icons.restore') })));
+              onclick: () => write(s, () => restoreIcon(f.suffix)), text: t('icons.restore') })));
         if (editable) {
           tile.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); tile.classList.add('drop'); } });
           tile.addEventListener('dragleave', () => tile.classList.remove('drop'));
@@ -185,7 +230,7 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
             e.preventDefault();
             tile.classList.remove('drop');
             const dropped = e.dataTransfer?.files?.[0];
-            if (dropped) replaceIcon(f.suffix, dropped);
+            if (dropped) replaceIcon(target(f.suffix), dropped);
           });
         }
         return tile;
@@ -200,12 +245,13 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
     reader.readAsDataURL(blob);
   });
 
-  async function replaceIcon(suffix, picked) {
+  async function replaceIcon({ modId, file, suffix }, picked) {
     if (!/\.png$/i.test(picked.name) && picked.type !== 'image/png') { showToast(t('icons.notPng'), [], true); return; }
     if (picked.size > MAX_ICON_BYTES) { showToast(t('icons.tooLarge'), [], true); return; }
     let png;
     try { png = await asBase64(picked); } catch (error) { showToast(failText(error), [], true); return; }
-    await iconOperation(suffix, png, 'icons.replaced');
+    if (current?.modId !== modId || stateOf(modId).selected !== file || !root.isConnected) return;
+    await write(stateOf(modId), () => iconOperation(suffix, png, 'icons.replaced'));
   }
 
   const restoreIcon = (suffix) => iconOperation(suffix, null, 'icons.restored');
@@ -221,7 +267,7 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
       colourBound = null;
       const warnings = done.warnings || [];
       showToast([t(doneKey, { name: idOf(summary) + suffix }), ...warnings].join(' '), [undoButton(modId, [done.undoId])]);
-      await loadDetail(modId, summary.file);
+      await loadDetail(modId, summary.file, true);
     } catch (error) { showToast(failText(error), [], true); }
   }
 
@@ -237,7 +283,7 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
       s.iconStamp = Date.now();
       showToast([t('colour.applied', { name: summary.title || idOf(summary) }), ...(done.warnings || [])].join(' '),
         [undoButton(modId, [done.undoId])], (done.warnings || []).length > 0);
-      await loadDetail(modId, summary.file);
+      await loadDetail(modId, summary.file, true);
     } catch (error) { showToast(failText(error), [], true); }
   }
 
@@ -255,15 +301,22 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
     return text === key ? b.kind : text;
   };
 
-  async function loadDetail(modId, file) {
+  async function loadDetail(modId, file, force = false) {
     const s = stateOf(modId);
-    if (s.loading.has(file)) return;
-    s.loading.add(file);
-    try { s.details.set(file, await api(`/api/mods/${enc(modId)}/blocks?file=${enc(file)}`)); }
-    catch (error) { s.details.set(file, { error: failText(error) }); }
-    finally { s.loading.delete(file); }
-    if (current?.modId === modId) render();
-    maybeDump(modId, file);
+    if (!file || (!force && s.loading.has(file))) return;
+    const token = Symbol();
+    s.loading.set(file, token);
+    let result;
+    try { result = await api(`/api/mods/${enc(modId)}/blocks?file=${enc(file)}`); }
+    catch (error) { result = { error: failText(error) }; }
+    if (s.loading.get(file) !== token) return;
+    s.loading.delete(file);
+    s.details.set(file, result);
+    if (current?.modId === modId && s.selected === file) {
+      renderKeepingFocus();
+      if (root.isConnected) maybeDump(modId, file);
+    }
+    return result;
   }
 
   // The originals come from the game: the first block opened without game data starts a dump (once per mod and session).
@@ -271,7 +324,7 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
   async function maybeDump(modId, file, force = false) {
     const s = stateOf(modId);
     const data = s.details.get(file);
-    if (!current?.editable || !data?.block || (data.gameData && !force) || s.dump || (s.dumpTried && !force)) return;
+    if (current?.modId !== modId || !current.editable || !data?.block || (data.gameData && !force) || s.dump || (s.dumpTried && !force)) return;
     s.dumpTried = true;
     try {
       const jobs = await api(`/api/jobs?modId=${enc(modId)}`);
@@ -289,7 +342,7 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
     } catch (error) {
       s.dumpError = error.status === 409 ? t('gamedata.busy') : failText(error);
     }
-    if (current?.modId === modId) render();
+    if (current?.modId === modId) renderKeepingFocus();
   }
 
   function schedulePoll() { clearTimeout(pollTimer); pollTimer = setTimeout(poll, POLL_MS); }
@@ -303,14 +356,16 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
         for (const line of snap.lines || []) { s.dump.lastN = line.n; if (line.text.trim()) s.dump.line = line.text; }
         if (snap.state === 'running' || snap.state === 'queued') { pending = true; continue; }
         s.dump = null;
-        if (snap.state === 'failed') s.dumpError = t('gamedata.failed', { error: snap.error || '' });
+        if (snap.state !== 'succeeded') s.dumpError = t('gamedata.failed', { error: snap.error || '' });
+        s.loading.clear();
         s.details.clear(); // every block gets its originals now
         if (current?.modId === modId && s.selected) loadDetail(modId, s.selected);
-      } catch {
+      } catch (error) {
+        s.dumpError = failText(error);
         s.dump = null;
       }
     }
-    if (current) render();
+    if (current && root.isConnected) renderKeepingFocus();
     if (pending) schedulePoll();
   }
 
@@ -331,32 +386,39 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
 
   function select(file) {
     const s = stateOf(current.modId);
-    if (file === s.selected) return;
-    if (s.edits.size && !confirm(t('blockops.discard'))) return;
-    s.selected = file;
-    s.edits.clear();
-    s.rename = null;
-    s.colourEdit = null;
+    if (file === s.selected || !choose(s, file)) return;
     render();
+    root.querySelector('[aria-selected="true"]')?.focus();
     if (!s.details.has(file)) loadDetail(current.modId, file);
   }
 
   async function save() {
     const { modId } = current;
     const s = stateOf(modId);
-    const data = s.details.get(s.selected);
-    if (!data?.block || !s.edits.size) return;
-    try {
-      await api(`/api/mods/${enc(modId)}/blocks`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ file: data.block.file, version: data.block.version, values: Object.fromEntries(s.edits) }) });
-      const n = s.edits.size;
-      s.edits.clear();
-      showToast(t('blocks.saved', { n: formatNumber(n) }));
-      await loadDetail(modId, s.selected);
-    } catch (error) {
-      showToast(error.status === 409 ? t('blockprops.conflict') : t('blockprops.saveFailed', { message: failText(error) }), [], true);
-      if (error.status === 409) { s.edits.clear(); await loadDetail(modId, s.selected); }
-    }
+    const file = s.selected;
+    const data = s.details.get(file);
+    if (s.busy || !data?.editable || !s.edits.size || draftState(s.draft, data.block) !== 'ready') return;
+    const draft = s.draft;
+    const values = Object.fromEntries(draft.values);
+    await write(s, async () => {
+      try {
+        const saved = await api(`/api/mods/${enc(modId)}/blocks`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ file, version: draft.version, values }) });
+        const fresh = await loadDetail(modId, file, true);
+        if (!fresh?.block || fresh.block.version !== saved.version) {
+          showToast(t('blocks.unverified'), [], true);
+          return;
+        }
+        draft.values.clear();
+        showToast(t('blocks.saved', { n: formatNumber(Object.keys(values).length) }));
+        if (current.modId === modId) scheduleRefresh();
+      } catch (error) {
+        if (error.status === 409) {
+          await loadDetail(modId, file, true);
+          showToast(t('blocks.conflict'), [], true);
+        } else showToast(t('blockprops.saveFailed', { message: failText(error) }), [], true);
+      }
+    });
   }
 
   const post = (modId, operation, body) => api(`/api/mods/${enc(modId)}/blocks/${operation}`,
@@ -367,9 +429,12 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
       hideToast();
       try {
         for (const id of [...undoIds].reverse()) await api(`/api/mods/${enc(modId)}/blocks/undo/${enc(id)}`, { method: 'POST' });
-        stateOf(modId).details.clear();
+        const s = stateOf(modId);
+        s.details.clear();
+        s.loading.clear();
         stateOf(modId).iconStamp = Date.now(); // the icon files may be back to what they were
         colourBound = null;
+        if (current.modId === modId) { scheduleRefresh(); render(); }
         showToast(t('blockops.undone'));
       } catch (error) { showToast(t('blockops.undoFailed', { message: failText(error) }), [], true); }
     } });
@@ -394,7 +459,9 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
     try {
       const done = await post(modId, 'remove', { file: block.file });
       const s = stateOf(modId);
-      s.selected = null; s.edits.clear(); s.details.delete(block.file);
+      s.selected = null; s.details.delete(block.file);
+      cancelRename(s);
+      if (current.modId === modId) scheduleRefresh();
       showToast(t('blockops.removed', { name: block.title || idOf(block) }), [undoButton(modId, [done.undoId])]);
     } catch (error) { showToast(failText(error), [], true); }
   }
@@ -411,14 +478,22 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
       } catch (error) { showToast(failText(error), undoIds.length ? [undoButton(modId, undoIds)] : [], true); return; }
     }
     stateOf(modId).details.clear();
+    if (current.modId === modId) scheduleRefresh();
     const text = blocks.length === 1 ? t('blockops.upgraded', { name: blocks[0].title || idOf(blocks[0]) }) : t('blocks.upgradedAll', { n: formatNumber(blocks.length) });
     showToast([text, ...warnings].join(' '), [undoButton(modId, undoIds)], warnings.size > 0);
   }
 
   // Rename in the header: the new name is checked as it is typed (a plan from the server), Enter renames, Escape cancels.
+  function canChangeFiles(s) {
+    if (!s.edits.size && !s.colourEdit) return true;
+    showToast(t('blocks.finish'), [], true);
+    return false;
+  }
+
   function startRename(block) {
+    if (!canChangeFiles(stateOf(current.modId))) return;
     const s = stateOf(current.modId);
-    s.rename = { value: idOf(block), migration: true, plan: null, error: null, seq: 0 };
+    s.rename = { initial: idOf(block), value: idOf(block), migration: true, plan: null, error: null, seq: 0 };
     render();
     const input = root.querySelector('[data-testid=blocks-rename-input]');
     input?.focus();
@@ -429,33 +504,47 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
     const { modId } = current;
     const s = stateOf(modId);
     const r = s.rename;
-    if (!r) return;
+    if (!r || !block || !root.querySelector('.bv-rename-box')) return;
+    clearTimeout(r.timer);
     const mine = ++r.seq;
-    if (r.value.trim() === idOf(block)) { r.plan = null; r.error = null; render(); return; }
+    const checked = { file: block.file, name: r.value.trim(), migration: r.migration };
+    r.plan = null;
+    r.error = null;
+    root.querySelector('[data-testid=blocks-rename-ok]').disabled = true;
+    root.querySelector('.bv-plan-details')?.remove();
+    root.querySelector('.bv-rename-error')?.remove();
+    if (checked.name === idOf(block)) return;
     try {
-      const plan = await post(modId, 'rename', { file: block.file, name: r.value.trim(), migration: r.migration, dryRun: true });
+      const plan = await post(modId, 'rename', { ...checked, dryRun: true });
       if (s.rename !== r || mine !== r.seq) return;
-      r.plan = plan; r.error = null;
+      r.checked = checked; r.plan = plan; r.error = null;
     } catch (error) {
       if (s.rename !== r || mine !== r.seq) return;
       r.plan = null; r.error = failText(error);
     }
-    renderKeepingFocus();
+    if (stateOf(current.modId) !== s || !root.querySelector('.bv-rename-box')) return;
+    root.querySelector('.bv-rename-box').replaceWith(renameDetails(s));
+    root.querySelector('[data-testid=blocks-rename-ok]').disabled = !planMatches(r, block.file);
   }
 
   async function applyRename(block) {
     const { modId } = current;
     const s = stateOf(modId);
     const r = s.rename;
-    if (!r?.plan) return;
+    if (!planMatches(r, block.file) || s.selected !== block.file || r.pending || !canChangeFiles(s)) return;
+    r.pending = true;
+    render();
     try {
       const done = await post(modId, 'rename', { file: block.file, name: r.value.trim(), migration: r.migration });
       const newFile = done.changes.find((c) => !c.delete && /^prototypes\/[^/]+\.lua$/.test(c.path) && c.path !== block.file && !/fms-copy/.test(c.path))?.path;
-      s.rename = null; s.edits.clear(); s.details.delete(block.file);
-      if (newFile) s.selected = newFile;
+      cancelRename(s);
+      s.details.delete(block.file);
+      if (newFile) s.pendingFile = newFile;
+      if (current.modId === modId) scheduleRefresh();
       showToast(t('blockops.renamed', { from: idOf(block), to: r.value.trim() }), [undoButton(modId, [done.undoId])]);
       render();
     } catch (error) {
+      r.pending = false;
       r.error = failText(error);
       renderKeepingFocus();
     }
@@ -465,30 +554,46 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
 
   function renderKeepingFocus() {
     const active = document.activeElement;
-    const testid = active?.getAttribute?.('data-testid');
-    const at = active?.selectionStart;
+    const testid = root.contains(active) && active.dataset.testid;
+    const key = active?.dataset?.key;
+    const start = active?.selectionStart;
+    const end = active?.selectionEnd;
+    const scroll = root.querySelector('.bv-items')?.scrollTop;
     render();
-    if (testid) {
-      const again = root.querySelector(`[data-testid="${testid}"]`);
-      again?.focus();
-      if (again && typeof at === 'number') again.setSelectionRange?.(at, at);
-    }
+    if (scroll && root.querySelector('.bv-items')) root.querySelector('.bv-items').scrollTop = scroll;
+    if (!testid) return;
+    const again = [...root.querySelectorAll('[data-testid]')].find(node =>
+      node.dataset.testid === testid && node.dataset.key === key);
+    again?.focus({ preventScroll: true });
+    if (again && typeof start === 'number') again.setSelectionRange(start, end);
   }
 
   function listPane(o, s) {
     const blocks = blocksOf(o);
-    const query = s.filter.trim().toLowerCase();
-    const shown = blocks.filter((b) => !query || [b.title, idOf(b), kindTitle(b), b.copyOf].some((x) => (x || '').toLowerCase().includes(query)));
+    const shown = filterBlocks(blocks, s.filter, kindTitle);
     const old = blocks.filter((b) => b.old);
     return el('aside', { class: 'bv-list', 'aria-label': t('blocks.listAria') },
-      el('input', { type: 'search', class: 'bv-filter', placeholder: t('blocks.filter'), 'aria-label': t('blocks.filter'), value: s.filter, 'data-testid': 'blocks-filter',
-        oninput: (e) => { s.filter = e.target.value; renderKeepingFocus(); } }),
+      el('div', { class: 'bv-filter-row' },
+        el('input', { type: 'search', class: 'bv-filter', placeholder: t('blocks.filter'), 'aria-label': t('blocks.filter'), value: s.filter, 'data-testid': 'blocks-filter',
+          oninput: (e) => {
+            s.filter = e.target.value;
+            const updated = listPane(o, s);
+            root.querySelector('.bv-items').replaceWith(updated.querySelector('.bv-items'));
+            root.querySelector('.bv-filter-row [role=status]').textContent = updated.querySelector('[role=status]').textContent;
+          } }),
+        el('span', { class: 'muted small', role: 'status', text: s.filter ? shown.length + ' / ' + blocks.length : String(blocks.length) })),
       el('div', { class: 'bv-items', role: 'listbox', 'aria-label': t('blocks.listAria') },
         shown.map((b) => {
           const icon = iconOf(o, b);
           return el('button', {
-            type: 'button', class: 'bv-item', role: 'option', 'aria-selected': b.file === s.selected ? 'true' : 'false', 'data-testid': 'blocks-item', title: b.file,
+            type: 'button', class: 'bv-item' + (s.drafts.get(b.file)?.values.size || s.drafts.get(b.file)?.colour ? ' has-draft' : ''),
+            'data-key': b.file, role: 'option', 'aria-selected': b.file === s.selected ? 'true' : 'false', 'data-testid': 'blocks-item', title: b.file,
             onclick: () => select(b.file),
+            onkeydown: e => {
+              const i = shown.indexOf(b);
+              const next = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: shown.length - 1 }[e.key];
+              if (next !== undefined && shown[next]) { e.preventDefault(); select(shown[next].file); }
+            },
           },
           icon ? el('img', { class: 'bv-icon', alt: '', loading: 'lazy', src: iconSrc(icon) }) : el('span', { class: 'bv-icon bv-gear', 'aria-hidden': 'true', text: '⚙' }),
           el('span', { class: 'bv-names' },
@@ -496,10 +601,10 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
             el('span', { class: 'muted small mono', text: idOf(b) })),
           kindTitle(b) && el('span', { class: 'chip bv-kind', text: kindTitle(b) }));
         }),
-        !shown.length && el('p', { class: 'muted small', text: t('prototypes.noMatch') })),
+        !shown.length && el('p', { class: 'muted small', text: t('blocks.noMatch') })),
       old.length > 0 && current.editable && el('div', { class: 'bv-old', 'data-testid': 'blocks-old', title: t('blockops.oldBlock') },
         el('span', { class: 'small', text: t('blocks.oldCount', { n: formatNumber(old.length) }) }),
-        el('button', { type: 'button', 'data-testid': 'blocks-upgrade-all', title: t('blockops.upgradeHint'), onclick: () => upgrade(old), text: t('blocks.upgradeAll') })));
+        el('button', { type: 'button', 'data-testid': 'blocks-upgrade-all', title: t('blockops.upgradeHint'), onclick: () => { if (hasDrafts(s.drafts)) showToast(t('blocks.finish'), [], true); else write(s, () => upgrade(old)); }, text: t('blocks.upgradeAll') })));
   }
 
   function originalsStatus(s, data) {
@@ -522,17 +627,28 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
     const more = current.editable && el('button', { type: 'button', class: 'bv-more', 'aria-haspopup': 'menu', 'data-testid': 'blocks-more', title: t('sidebar.menu.more'), 'aria-label': t('sidebar.menu.more'),
       onclick: (e) => openMenu(e.currentTarget, [
         ['blocks.openCode', () => openFile(block.file), false, 'code'],
-        summary.old && ['blockops.upgrade', () => upgrade([summary]), false, 'upgrade'],
-        ['blockops.remove', () => removeBlock(summary), true, 'remove'],
+        summary.old && ['blockops.upgrade', () => canChangeFiles(s) && write(s, () => upgrade([summary])), false, 'upgrade'],
+        ['blockops.remove', () => canChangeFiles(s) && write(s, () => removeBlock(summary)), true, 'remove'],
       ]) }, '⋯');
 
     const nameLine = r
       ? el('span', { class: 'bv-rename' },
         el('input', { type: 'text', class: 'mono', value: r.value, spellcheck: 'false', autocomplete: 'off', 'aria-label': t('blockops.newName'), 'data-testid': 'blocks-rename-input',
-          oninput: (e) => { r.value = e.target.value; clearTimeout(r.timer); r.timer = setTimeout(() => previewRename(summary), 250); },
-          onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); applyRename(summary); } else if (e.key === 'Escape') { s.rename = null; render(); } } }),
-        el('button', { type: 'button', class: 'primary', disabled: !r.plan, 'data-testid': 'blocks-rename-ok', onclick: () => applyRename(summary), text: t('blockops.renameOk') }),
-        el('button', { type: 'button', onclick: () => { s.rename = null; render(); }, text: t('files.dialog.cancel') }))
+          disabled: r.pending, oninput: (e) => {
+            r.value = e.target.value;
+            r.seq++;
+            r.error = r.plan = null;
+            clearTimeout(r.timer);
+            r.timer = setTimeout(() => {
+              if (stateOf(current.modId) === s && s.rename === r && s.selected === summary.file) previewRename(summary);
+            }, 250);
+            root.querySelector('[data-testid=blocks-rename-ok]').disabled = true;
+            root.querySelector('.bv-plan-details')?.remove();
+            root.querySelector('.bv-rename-error')?.remove();
+          },
+          onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); applyRename(summary); } else if (e.key === 'Escape') { cancelRename(s); render(); } } }),
+        el('button', { type: 'button', class: 'primary', disabled: r.pending || !planMatches(r, summary.file), 'data-testid': 'blocks-rename-ok', onclick: () => applyRename(summary), text: t('blockops.renameOk') }),
+        el('button', { type: 'button', disabled: r.pending, onclick: () => { cancelRename(s); render(); }, text: t('files.dialog.cancel') }))
       : el('span', { class: 'bv-id' },
         el('span', { class: 'mono', text: idOf(summary) }),
         current.editable && el('button', { type: 'button', class: 'linklike small', 'data-testid': 'blocks-rename', title: t('blocks.renameHint'), onclick: () => startRename(summary), text: t('blocks.rename') }));
@@ -543,6 +659,7 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
         el('h2', { text: summary.title || idOf(summary) }),
         nameLine,
         el('span', { class: 'muted small' }, [kindTitle(summary), summary.copyOf && t('prototypes.copyOf', { name: summary.copyOf })].filter(Boolean).join(' · '))),
+      !current.editable && el('span', { class: 'chip small', text: t('editor.readOnly') }),
       more);
   }
 
@@ -551,7 +668,7 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
     if (!r) return null;
     return el('div', { class: 'bv-rename-box' },
       el('label', { class: 'bp-check' },
-        el('input', { type: 'checkbox', checked: r.migration, 'data-testid': 'blocks-rename-migration', onchange: (e) => { r.migration = e.target.checked; previewRename(blocksOf(current.overview).find((b) => b.file === s.selected)); } }),
+        el('input', { type: 'checkbox', checked: r.migration, disabled: r.pending, 'data-testid': 'blocks-rename-migration', onchange: (e) => { r.migration = e.target.checked; previewRename(blocksOf(current.overview).find((b) => b.file === s.selected)); } }),
         el('span', { text: t('blockops.migration') })),
       r.error && el('p', { class: 'small bv-rename-error', text: r.error }),
       r.plan && el('details', { class: 'bv-plan-details' },
@@ -585,10 +702,24 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
         el('td', { class: 'bv-yours' },
           el('input', { type: 'text', class: 'mono bp-input', value, disabled: !editable, inputmode: p.valueType === 'number' ? 'decimal' : 'text',
             'aria-label': label, 'data-testid': 'blocks-input', 'data-key': p.key,
-            oninput: (e) => { const v = e.target.value.trim(); if (v === p.value) s.edits.delete(p.key); else s.edits.set(p.key, v); renderKeepingFocus(); },
+            oninput: (e) => {
+              const value = p.valueType === 'number' ? e.target.value.trim() : e.target.value;
+              setValue(s.draft, data.block, p, value);
+              // Keep the native input, selection, IME composition and undo history intact.
+              const row = e.target.closest('tr');
+              row.classList.toggle('changed', s.edits.has(p.key));
+              row.querySelector('.bv-before').hidden = !s.edits.has(p.key);
+              const resetButton = row.querySelector('.bv-reset');
+              if (resetButton) resetButton.hidden = value === reset;
+              root.querySelector('.bv-item[aria-selected="true"]')?.classList.toggle('has-draft', !!s.colourEdit || !!s.edits.size);
+              root.querySelector('.bv-actions')?.remove();
+              const actions = saveBar(s, data);
+              if (actions) root.querySelector('.bv-properties').after(actions);
+            },
             onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } } }),
-          editable && reset !== null && value !== reset && el('button', { type: 'button', class: 'bv-reset', title: t('blockprops.resetTitle'), 'aria-label': t('blockprops.resetTitle'),
-            'data-testid': 'blocks-reset', onclick: () => { if (reset === p.value) s.edits.delete(p.key); else s.edits.set(p.key, reset); render(); }, text: '↺' })),
+          editable && reset !== null && el('button', { type: 'button', hidden: value === reset, class: 'bv-reset', title: t('blockprops.resetTitle'), 'aria-label': t('blockprops.resetTitle'),
+            'data-testid': 'blocks-reset', onclick: () => { setValue(s.draft, data.block, p, reset); render(); }, text: '↺' }),
+          el('span', { hidden: !changed, class: 'bv-before muted small', text: 'Lua · ' + p.value })),
         el('td', { class: data.gameDataStale ? 'mono bv-game bv-stale' : 'mono bv-game',
           title: data.gameData ? t(data.gameDataStale ? 'gamedata.stale' : 'blocks.gameHint') : '', text: game ?? '—' }));
     };
@@ -604,19 +735,40 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
         g.items.map(row))));
   }
 
-  // One chip per prototype name (the belt is an item, a recipe and an entity), opening its first definition.
-  function prototypesLine(o, summary) {
-    const byName = new Map();
-    for (const p of o.prototypes.filter((x) => x.file === summary.file)) {
-      if (!byName.has(p.name)) byName.set(p.name, []);
-      byName.get(p.name).push(p);
-    }
-    if (!byName.size) return null;
+  function prototypeLinks(o, summary) {
+    const list = o.prototypes.filter(p => p.file === summary.file);
     return el('div', { class: 'bv-protos' },
-      el('span', { class: 'muted small', text: t('blocks.prototypes') }),
-      [...byName].map(([name, list]) => el('button', { type: 'button', class: 'chip proto-chip', 'data-testid': 'blocks-prototype',
-        title: t('readiness.action.open', { file: `${list[0].file}:${list[0].line}` }), onclick: () => openFile(list[0].file, list[0].line) },
-      el('span', { class: 'mono', text: name }), el('span', { class: 'muted small', text: ` · ${list.map((p) => p.type).join(', ')}` }))));
+      el('button', { type: 'button', class: 'linklike small mono bv-path', text: summary.file,
+        title: t('blocks.openCode'), onclick: () => openFile(summary.file) }),
+      list.map(p => el('button', { type: 'button', class: 'chip proto-chip', 'data-testid': 'blocks-prototype',
+        title: t('readiness.action.open', { file: `${summary.file}:${p.line}` }),
+        onclick: () => openFile(summary.file, p.line) },
+      el('span', { class: 'mono', text: (p.name === idOf(summary) ? '' : p.name + ' · ') + p.type }),
+      el('span', { class: 'muted small', text: ':' + p.line }))));
+  }
+
+  function saveBar(s, data) {
+    const dirty = s.edits.size;
+    if (!dirty) return null;
+    const state = draftState(s.draft, data.block);
+    return el('div', { class: 'bv-actions' },
+      state !== 'ready' && el('div', { class: 'bv-stale-note small', role: 'alert' },
+        el('span', { text: t(state === 'missing' ? 'blocks.moved' : 'blocks.conflict') }),
+        state === 'missing' && el('div', { class: 'mono', text: [...s.edits].map(([key, v]) => key + ' = ' + v).join(' · ') })),
+      el('div', { class: 'bv-savebar', role: 'region', 'aria-label': t('blocks.unsaved', { n: formatNumber(dirty) }), 'data-testid': 'blocks-savebar' },
+        el('span', { text: t('blocks.unsaved', { n: formatNumber(dirty) }) }),
+        el('button', { type: 'button', 'data-testid': 'blocks-revert', onclick: () => {
+          s.edits.clear();
+          render();
+          loadDetail(current.modId, s.selected, true);
+        }, text: t('blocks.revert') }),
+        state === 'conflict'
+          ? el('button', { type: 'button', 'data-testid': 'blocks-review', text: t('blocks.keep'), onclick: () => {
+            s.draft.version = data.block.version;
+            render();
+          } })
+          : el('button', { type: 'button', class: 'primary', 'data-testid': 'blocks-save', disabled: state !== 'ready',
+            onclick: save, text: t('blockprops.save') })));
   }
 
   function detailPane(o, s) {
@@ -624,53 +776,63 @@ export function createBlocksView({ api, el, openFile, fileUrl, installation }) {
     if (!summary) return el('section', { class: 'bv-detail bv-empty' }, el('p', { class: 'muted', text: t('blocks.pick') }));
     const data = s.details.get(summary.file);
     if (!data) return el('section', { class: 'bv-detail' }, el('p', { class: 'muted small', text: t('gamedata.loadingItem') }));
-    if (data.error) return el('section', { class: 'bv-detail' }, el('div', { class: 'gd-error', text: data.error }));
+    if (data.error) return el('section', { class: 'bv-detail' }, el('div', { class: 'gd-error', text: data.error }),
+      el('button', { type: 'button', text: t('blocks.retry'), onclick: () => loadDetail(current.modId, summary.file, true) }));
 
-    const dirty = s.edits.size;
     return el('section', { class: 'bv-detail', 'aria-label': summary.title || idOf(summary) },
       header(o, s, summary, data),
       renameDetails(s),
-      colourSection(s, summary, data),
+      prototypeLinks(o, summary),
       originalsStatus(s, data),
-      table(s, data),
-      prototypesLine(o, summary),
-      dirty > 0 && el('div', { class: 'bv-savebar', role: 'region', 'aria-label': t('blocks.unsaved', { n: formatNumber(dirty) }), 'data-testid': 'blocks-savebar' },
-        el('span', { text: t('blocks.unsaved', { n: formatNumber(dirty) }) }),
-        el('button', { type: 'button', 'data-testid': 'blocks-revert', onclick: () => { s.edits.clear(); render(); }, text: t('blocks.revert') }),
-        el('button', { type: 'button', class: 'primary', 'data-testid': 'blocks-save', onclick: save, text: t('blockprops.save') })));
+      el('div', { class: 'bv-properties' }, table(s, data)),
+      saveBar(s, data),
+      colourSection(s, summary, data));
   }
 
   function render() {
     if (!current) return;
     const o = current.overview;
     const s = stateOf(current.modId);
+    root.inert = s.busy || !!s.rename?.pending;
     const blocks = blocksOf(o);
     if (!blocks.length) {
       root.replaceChildren(el('div', { class: 'bv-none', 'data-testid': 'blocks-none' },
         el('h3', { text: t('blocks.noneTitle') }), el('p', { class: 'muted', text: t('blocks.none') })));
       return;
     }
+    if (s.pendingFile && blocks.some(b => b.file === s.pendingFile)) {
+      s.selected = s.pendingFile;
+      s.filter = '';
+      s.pendingFile = null;
+    }
     if (!blocks.some((b) => b.file === s.selected)) {
+      cancelRename(s);
       s.selected = blocks[0].file;
-      s.edits.clear();
-      if (!s.details.has(s.selected)) loadDetail(current.modId, s.selected);
     }
     root.replaceChildren(listPane(o, s), detailPane(o, s));
+    if (!s.details.has(s.selected)) loadDetail(current.modId, s.selected);
+    if (s.colourEdit) previewTiles(s.details.get(s.selected), s.colourEdit);
   }
 
   return {
-    /** The tab for a mod; a new overview (the mod's files changed) reads the open block again. */
     show(overview, modId, editable) {
+      if (current?.modId !== modId) closeMenu(false);
       current = { modId, editable, overview };
       const s = stateOf(modId);
-      if (s.overview && s.overview !== overview && !s.edits.size) s.details.clear();
+      if (s.overview && s.overview !== overview && !s.busy) {
+        s.details.clear();
+        s.loading.clear();
+      }
       s.overview = overview;
       render();
-      if (s.selected && !s.details.has(s.selected)) loadDetail(modId, s.selected);
       return root;
     },
-    /** Opens a block (from the Prototypes tab); the tab itself is switched to by the host. */
-    select(modId, file) { const s = stateOf(modId); if (s.selected !== file) { s.selected = file; s.edits.clear(); s.rename = null; s.colourEdit = null; } },
-    hasUnsaved(modId) { return (mods.get(modId)?.edits.size ?? 0) > 0; },
+    select(modId, file) {
+      const s = stateOf(modId);
+      if (!choose(s, file)) return false;
+      s.filter = '';
+      return true;
+    },
+    hasUnsaved(modId) { return modId ? unsaved(mods.get(modId)) : [...mods.values()].some(unsaved); },
   };
 }

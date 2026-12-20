@@ -6,6 +6,43 @@ namespace FactorioModStudio.Tests;
 
 public class ModInspectorTests
 {
+    [Fact]
+    public void Folders_IncludeEmptyDirectoriesWithoutChangingTheReleaseFileList()
+    {
+        using var mod = Fixtures.ValidMod();
+        foreach (var path in new[] { "only/child", "node_modules/ignored", ".git", "only/.private/sub" })
+            Directory.CreateDirectory(mod.Combine(path));
+        var regular = ModInspector.Inspect(mod.Path);
+        var withFolders = ModInspector.Inspect(mod.Path, validate: true, includeFolders: true);
+        Assert.Null(regular.Folders);
+        Assert.Equal(regular.Files.ToArray(), withFolders.Files.ToArray());
+        Assert.Contains("only", withFolders.Folders!);
+        Assert.Contains("only/child", withFolders.Folders!);
+        Assert.DoesNotContain(withFolders.Folders!, path => path.Contains('.') || path.Contains("node_modules"));
+    }
+
+    [Fact]
+    public void PrototypeDetails_ReadOnlyKnownValuesAndDisambiguateSameLineWarnings()
+    {
+        using var mod = Fixtures.ValidMod();
+        mod.Write("data.lua", """
+            data:extend({{type="item",name="first",stack_size=50},{type="item",name="second",stack_size=variable}})
+            data:extend({{type="container",name="box",inventory_size=40,max_health=350}})
+            data:extend({{type="furnace",name="kiln",crafting_speed=2.5}})
+            """);
+        mod.Write("locale/en/test.cfg", "[item-name]\nsecond=Second\n");
+        Assert.All(ModInspector.Inspect(mod.Path).Prototypes, p => Assert.Null(p.Details));
+        var details = ModInspector.Inspect(mod.Path, true, false, prototypeDetails: true)
+            .Prototypes.ToDictionary(p => p.Name, p => p.Details!);
+        Assert.True(details["first"].MissingName);
+        Assert.False(details["second"].MissingName);
+        Assert.Equal(50d, details["first"].StackSize);
+        Assert.Null(details["second"].StackSize);
+        Assert.Equal(40d, details["box"].InventorySize);
+        Assert.Equal(350d, details["box"].MaxHealth);
+        Assert.Equal(2.5, details["kiln"].CraftingSpeed);
+    }
+
     private static TempDir ModWithContent()
     {
         var mod = Fixtures.ValidMod();

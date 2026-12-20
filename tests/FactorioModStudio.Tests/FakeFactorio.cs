@@ -5,7 +5,7 @@ namespace FactorioModStudio.Tests;
 
 /// <summary>
 /// Builds fake Factorio installations on disk: <c>&lt;parent&gt;/&lt;dir&gt;/bin/x64/factorio</c> (a shell script that records every
-/// start in <c>calls.txt</c> next to itself, touches the map file it is asked to <c>--create</c>) and
+/// start in <c>calls.txt</c> next to itself, writes a save and reports benchmark ticks) and
 /// <c>&lt;dir&gt;/data/base/info.json</c> carrying the game version. Shared by the Factorio installation tests.
 /// </summary>
 internal static class FakeFactorio
@@ -18,7 +18,8 @@ internal static class FakeFactorio
         echo "$$ $*" >> "$D/calls.txt"
         prev=""
         for a in "$@"; do
-          if [ "$prev" = "--create" ]; then : > "$a"; fi
+          if [ "$prev" = "--create" ]; then echo save > "$a"; fi
+          if [ "$prev" = "--benchmark-ticks" ]; then echo "  Performed $a updates in 1.0 ms"; fi
           prev="$a"
         done
         echo "   0.100 Info Something.cpp:1: ok"
@@ -99,6 +100,6 @@ internal sealed class RecordingRunner : FactorioModStudio.Core.IProcessRunner
     public FactorioModStudio.Core.ProcessResult Run(string executable, IReadOnlyList<string> arguments, TimeSpan timeout, Action<string>? onLine = null)
     {
         Calls.Add((executable, arguments.ToList()));
-        return new FactorioModStudio.Core.ProcessResult(0, false, Array.Empty<string>());
+        return FakeRunner.SuccessfulStep(arguments);
     }
 }

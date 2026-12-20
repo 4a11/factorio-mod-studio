@@ -67,18 +67,17 @@ export function createActionBar({ el, mount, buildView, onFactorio, onJob, onPro
     cancel.textContent = t('build.cancel');
     set(buttons.validate, busy);
     set(buttons.pack, busy || !st.editable, !st.editable ? 'build.readonlyShort' : null);
-    set(buttons.smoke, busy || !st.editable || !st.factorioFound, !st.editable ? 'build.readonlyShort' : !st.factorioFound ? 'build.env.notFound' : null);
-    set(buttons.run, busy || !st.editable || !st.factorioFound, !st.editable ? 'build.readonlyShort' : !st.factorioFound ? 'build.env.notFound' : null);
-    // The test map's script needs Factorio 2.0 (prototypes.get_history).
-    const old = Number(/^(\d+)\./.exec(info.factorioVersion || '')?.[1] ?? 0) < 2;
-    set(buttons.try, busy || !st.editable || !st.factorioFound || old,
-      !st.editable ? 'build.readonlyShort' : !st.factorioFound ? 'build.env.notFound' : old ? 'build.tryOld' : null);
+    for (const kind of ['smoke', 'run', 'try']) {
+      const reason = !st.editable ? 'build.readonlyShort' : !st.game.smoke ? st.envReason :
+        st.game.headless ? 'build.game.runNeedsGame' : 'build.tryOld';
+      set(buttons[kind], busy || !st.editable || !st.game[kind], st.game[kind] && st.editable ? null : reason);
+    }
     if (!buttons.try.disabled) buttons.try.setAttribute('title', t('build.tryTitle'));
     cancel.hidden = !st.running;
     cancel.disabled = st.cancelling;
 
     factorio.dataset.mode = st.mode;
-    factorio.textContent = st.factorioFound ? t('ui.action.factorio', { version: st.factorioVersion || '?' }) : st.envReady ? t('ui.action.factorioNone') : t('ui.action.factorioChecking');
+    factorio.textContent = st.factorioFound ? t('ui.action.factorio', { version: st.factorioVersion || '?' }) : st.envReady ? t(st.envReason === 'build.env.notFound' ? 'ui.action.factorioNone' : st.envReason) : t('ui.action.factorioChecking');
     factorio.setAttribute('title', t('ui.action.factorioTitle'));
 
     const latest = st.latest;
@@ -87,12 +86,12 @@ export function createActionBar({ el, mount, buildView, onFactorio, onJob, onPro
       job.textContent = t('ui.job.idle');
       stopTick();
     } else {
-      const shown = latest.state === 'queued' ? 'running' : latest.state;
+      const shown = latest.state === 'queued' ? 'running' : latest.displayState;
       job.dataset.state = shown;
       const startedAt = Date.parse(latest.startedAt);
       const elapsed = shown === 'running' && Number.isFinite(startedAt) ? ` ${formatElapsed(Date.now() - startedAt)}` : '';
       const kind = t(`build.${latest.kind}`);
-      job.textContent = t('ui.job.chip', { kind: kind === `build.${latest.kind}` ? latest.kind : kind, state: t(`build.state.${latest.state}`) }) + elapsed;
+      job.textContent = t('ui.job.chip', { kind: kind === `build.${latest.kind}` ? latest.kind : kind, state: t(`build.state.${latest.displayState}`) }) + elapsed;
       if (shown === 'running') startTick(); else stopTick();
     }
     job.setAttribute('title', t('ui.job.title'));

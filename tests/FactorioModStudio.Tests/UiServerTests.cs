@@ -9,6 +9,37 @@ namespace FactorioModStudio.Tests;
 
 public class UiServerTests
 {
+    [Fact]
+    public async Task ExplicitFactorio_IsAvailableForBuildsOnlyInThisSession()
+    {
+        using var project = Fixtures.ValidMod();
+        using var game = new TempDir();
+        var exe = game.Write("bin/x64/factorio.exe", "");
+        game.Write("data/base/info.json", """{"name":"base","version":"2.0.77"}""");
+        var options = new UiOptions(Port: 0, FactorioExecutable: exe);
+        var context = ProjectContext.Load(project.Path);
+        await using (var ui = await UiServer.StartAsync(context, options with { ExplicitFactorio = true }))
+        {
+            using var http = new HttpClient { BaseAddress = new Uri(ui.Url) };
+            var list = (await GetJson(http, "/api/factorio/installations")).GetProperty("installations");
+            var gameEntry = Assert.Single(list.EnumerateArray(), i => i.GetProperty("path").GetString() == exe);
+            Assert.False(gameEntry.GetProperty("removable").GetBoolean());
+            Assert.Contains(gameEntry.GetProperty("sources").EnumerateArray(), s => s.GetString() == "cli");
+            var id = gameEntry.GetProperty("id").GetString();
+            var env = await GetJson(http, $"/api/environment?modId=project&installation={id}");
+            var selected = env.GetProperty("factorio");
+            Assert.True(selected.GetProperty("found").GetBoolean());
+            Assert.Equal(exe, selected.GetProperty("path").GetString());
+            Assert.Equal("cli", selected.GetProperty("source").GetString());
+        }
+        Assert.False(File.Exists(project.Combine(".fmstudio", "settings.json")));
+        Assert.False(File.Exists(context.ConfigPath));
+        await using var next = await UiServer.StartAsync(context, options);
+        using var client = new HttpClient { BaseAddress = new Uri(next.Url) };
+        var fresh = (await GetJson(client, "/api/factorio/installations")).GetProperty("installations");
+        Assert.DoesNotContain(fresh.EnumerateArray(), i => i.GetProperty("path").GetString() == exe);
+    }
+
     private static async Task<RunningUi> Start(TempDir project, params string[] modFolders)
     {
         var context = new ProjectContext(project.Path, new ProjectConfig(), configFileExists: false);

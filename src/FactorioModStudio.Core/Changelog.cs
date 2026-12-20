@@ -13,7 +13,10 @@ public static class Changelog
 
     public sealed record Entry(int Line, string Version);
 
-    public sealed record ParseResult(IReadOnlyList<Entry> Entries, IReadOnlyList<int> NonStandardSeparatorLines, IReadOnlyList<int> SeparatorsWithoutVersion);
+    public sealed record ParseResult(IReadOnlyList<Entry> Entries, IReadOnlyList<int> NonStandardSeparatorLines, IReadOnlyList<int> SeparatorsWithoutVersion)
+    {
+        internal IEnumerable<Entry> DuplicateEntries => Entries.GroupBy(e => e.Version, StringComparer.Ordinal).SelectMany(g => g.Skip(1));
+    }
 
     public static ParseResult Parse(IReadOnlyList<string> lines)
     {

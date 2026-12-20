@@ -34,6 +34,32 @@ public class FactorioLogTests
     }
 
     [Fact]
+    public void RunLog_UsesTheStartupDirectory_WithSpacesAndBrackets()
+    {
+        using var dir = new TempDir();
+        var exe = FakeInstall(dir, null);
+        var write = dir.Combine("game [test]");
+        foreach (var suffix in new[] { "", " [135516/941044MB]" })
+            Assert.Equal(Path.Combine(write, FactorioLog.FileName),
+                FactorioLog.RunLogPath(exe, [], [$"   0.001 Write data path: {write}{suffix}"]));
+    }
+
+    [Fact]
+    public void RunLog_IgnoresScriptMessages_AndNeverGuessesTheDefaultForCustomConfigs()
+    {
+        using var dir = new TempDir();
+        var exe = FakeInstall(dir, "use-system-read-write-data-directories=false");
+        string[] output = ["   0.001 Binaries path: bin", $"   1.500 Script @mod: Write data path: {dir.Path}",
+            $"   1.501 Write data path: {dir.Combine("other")}"];
+        Assert.Equal(dir.Combine(FactorioLog.FileName), FactorioLog.RunLogPath(exe, [], output));
+        Assert.Null(FactorioLog.RunLogPath(exe, ["--config", "game.ini"], output));
+        Assert.Null(FactorioLog.RunLogPath(exe, ["--config=game.ini"], []));
+        Assert.Null(FactorioLog.RunLogPath(exe, ["-c", "game.ini"], []));
+        Assert.Null(FactorioLog.RunLogPath(exe, [], ["   0.000 Write data path: relative"]));
+        Assert.Null(FactorioLog.RunLogPath(exe, [], ["   0.000 Write data path: //server/share"]));
+    }
+
+    [Fact]
     public void SomethingThatIsNoInstall_HasNoLog()
     {
         using var dir = new TempDir();

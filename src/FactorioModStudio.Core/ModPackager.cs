@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 
 namespace FactorioModStudio.Core;
 
@@ -12,7 +13,19 @@ public static class ModPackager
     /// lives under a top-level folder <c>{name}_{version}/</c>, as Factorio and the mod portal expect.
     /// </summary>
     public static PackResult Pack(string modDirectory, string outputDirectory, bool force = false)
+        => PackCore(modDirectory, outputDirectory, force, null, out _);
+
+    public static PackResult PackTracked(string modDirectory, string outputDirectory, bool force, out PackedArchive? archive)
     {
+        PackedArchive.CheckDirectory(outputDirectory);
+        using var manifest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        return PackCore(modDirectory, outputDirectory, force, manifest, out archive);
+    }
+
+    private static PackResult PackCore(string modDirectory, string outputDirectory, bool force, IncrementalHash? manifest,
+        out PackedArchive? archive)
+    {
+        archive = null;
         var validation = ModValidator.Validate(modDirectory);
         var info = validation.Info;
 
@@ -26,13 +39,16 @@ public static class ModPackager
 
         var folder = $"{info.Name}_{version}";
         var archivePath = Path.GetFullPath(Path.Combine(outputDirectory, folder + ".zip"));
-        var temp = archivePath + ".tmp";
+        var temp = Path.Combine(outputDirectory, $"{Guid.NewGuid():N}.tmp");
         var files = ModFiles.Enumerate(modDirectory, outputDirectory);
 
+        var created = false;
         try
         {
-            using (var zip = new ZipArchive(File.Create(temp), ZipArchiveMode.Create))
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
+                created = true;
+                using var zip = new ZipArchive(stream, ZipArchiveMode.Create);
                 foreach (var relative in files)
                 {
                     var source = Path.Combine(modDirectory, relative.Replace('/', Path.DirectorySeparatorChar));
@@ -41,15 +57,29 @@ public static class ModPackager
 
                     using var input = File.OpenRead(source);
                     using var output = entry.Open();
-                    input.CopyTo(output);
+                    if (manifest is null) input.CopyTo(output);
+                    else
+                    {
+                        using var hash = SHA256.Create();
+                        using var copy = new CryptoStream(output, hash, CryptoStreamMode.Write, leaveOpen: true);
+                        input.CopyTo(copy);
+                        copy.FlushFinalBlock();
+                        PackedArchive.AddFile(manifest, relative, hash.Hash!);
+                    }
                 }
             }
 
+            if (manifest is not null)
+            {
+                using var completed = File.OpenRead(temp);
+                archive = new PackedArchive(Path.GetFileName(archivePath), Convert.ToHexString(SHA256.HashData(completed)),
+                    Convert.ToHexString(manifest.GetHashAndReset()));
+            }
             File.Move(temp, archivePath, overwrite: true);
         }
         finally
         {
-            if (File.Exists(temp)) File.Delete(temp);
+            if (created && File.Exists(temp)) File.Delete(temp);
         }
 
         return new PackResult(true, archivePath, validation, files.Count, new FileInfo(archivePath).Length);

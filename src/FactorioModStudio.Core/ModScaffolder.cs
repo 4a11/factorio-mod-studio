@@ -53,6 +53,12 @@ public static class ModScaffolder
     public const int MaxAuthorLength = 100;
     public const int MaxDescriptionLength = 500;
 
+    // Imported mods can still use the game's wider limits.
+    private const int MinPortalIdLength = 4;
+    private const int MaxPortalIdLength = 49;
+    internal static bool HasPortalIdLength(string? name) =>
+        name is { Length: >= MinPortalIdLength and <= MaxPortalIdLength };
+
     private static readonly object Gate = new();
     private static readonly Regex Token = new(@"@@(?:(?<fmt>json|cfg):)?(?<key>name|title|author|description|date|version|factorio|store|storecomment)@@", RegexOptions.Compiled);
 
@@ -61,15 +67,20 @@ public static class ModScaffolder
     /// <summary>Templates that are built from a building block on Factorio 2.0 and later.</summary>
     private static readonly Dictionary<string, string> BlockTemplates = new(StringComparer.Ordinal) { ["item-recipe"] = "item", ["entity"] = "chest" };
 
+    internal static void ValidateNewId(string name)
+    {
+        if (!HasPortalIdLength(name) || !ModImporter.IsValidModName(name) || name.EndsWith('\n'))
+            throw new ScaffoldException(ScaffoldError.InvalidName,
+                $"A mod ID must have {MinPortalIdLength}-{MaxPortalIdLength} characters (A-Z, a-z, 0-9, \"_\" or \"-\") and must not be a reserved system name.");
+    }
+
     public static ScaffoldResult Create(ScaffoldRequest request, string parentDirectory, DateOnly? today = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrWhiteSpace(parentDirectory);
 
         var name = request.Name;
-        if (!ModImporter.IsValidModName(name))
-            throw new ScaffoldException(ScaffoldError.InvalidName,
-                "A mod name has 1-100 letters, digits, \"_\" or \"-\" (no spaces or dots) and must not be a reserved system name.");
+        ValidateNewId(name);
 
         var template = ScaffoldTemplates.All.FirstOrDefault(t => string.Equals(t.Info.Id, request.Template, StringComparison.Ordinal))
                        ?? throw new ScaffoldException(ScaffoldError.UnknownTemplate,
