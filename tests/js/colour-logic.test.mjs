@@ -24,6 +24,11 @@ test('colourOfHue keeps the hue it is given, at the blocks saturation', () => {
   assert.equal(colourOfHue(360), colourOfHue(0));
 });
 
+test('colourOfHue wraps negative and multi-turn hues', () => {
+  assert.equal(colourOfHue(-60), colourOfHue(300));
+  assert.equal(colourOfHue(780), colourOfHue(60));
+});
+
 test('sameHue compares what the slider can tell apart', () => {
   assert.ok(sameHue('#ff0000', '#ff4d4d'));
   assert.ok(sameHue('#ff0001', '#ff0100'));
