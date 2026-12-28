@@ -5,6 +5,9 @@ versions are the tags on GitHub, and the same `fmstudio` versions are on [NuGet]
 
 ## [Unreleased]
 
+### Added
+- `examples/hello-mod/README.md`: a five-minute walkthrough of the minimal mod and the exact `validate` command, with the expected `No problems found.` result.
+
 ## [0.5.0]
 
 You can now test the ZIP you plan to publish. In **Build**, preview the version and changelog, pack the mod, then choose **Test ZIP**. Studio runs the archive in an isolated Factorio profile and checks its SHA-256 again before upload.
